@@ -585,6 +585,7 @@ fn aggregate_inner(
         false,
         false,
         crate::walk::Order::Completion,
+        None,
         move |worker_idx, root_idx, entries| {
             worker_accumulators.add_batch(
                 worker_idx,
