@@ -78,6 +78,10 @@ impl Control {
 
     /// Ignore jobs and buffered entries at or below a path removed while paused.
     pub fn exclude_path(&self, path: PathBuf) {
+        let path = match path.strip_prefix(".") {
+            Ok(relative) => relative.to_owned(),
+            Err(_) => path,
+        };
         self.state.0.lock().unwrap().excluded.insert(path);
     }
 
@@ -85,10 +89,17 @@ impl Control {
     #[must_use]
     pub fn is_excluded(&self, path: &Path) -> bool {
         let state = self.state.0.lock().unwrap();
-        !state.excluded.is_empty() && path.ancestors().any(|path| state.excluded.contains(path))
+        !state.excluded.is_empty()
+            && path
+                .strip_prefix(".")
+                .unwrap_or(path)
+                .ancestors()
+                .any(|path| state.excluded.contains(path))
     }
 
-    pub(crate) fn has_exclusions(&self) -> bool {
+    /// Whether any paths have been excluded from this walk.
+    #[must_use]
+    pub fn has_exclusions(&self) -> bool {
         !self.state.0.lock().unwrap().excluded.is_empty()
     }
 
@@ -144,6 +155,16 @@ mod tests {
             assert!(Instant::now() < deadline, "walk did not finish pausing");
             thread::yield_now();
         }
+    }
+
+    #[test]
+    fn relative_exclusions_match_paths_with_or_without_a_leading_dot() {
+        let control = Control::default();
+        control.exclude_path(PathBuf::from("victim"));
+        control.exclude_path(PathBuf::from("./other"));
+        assert!(control.is_excluded(Path::new("./victim/child")));
+        assert!(control.is_excluded(Path::new("other/child")));
+        assert!(!control.is_excluded(Path::new("./keep/child")));
     }
 
     #[test]
