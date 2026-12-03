@@ -1624,7 +1624,12 @@ impl BackgroundTraversal {
                     self.root_nodes[candidate_index] = None;
                 }
                 traversal.tree.remove_subtree(stage.staging_root);
-                return Ok(Some(false));
+                // Candidates can finish thousands of times per second: redraw at the usual pace.
+                return Ok(self
+                    .throttle
+                    .as_ref()
+                    .is_some_and(|t| t.can_update())
+                    .then_some(false));
             }
             TraversalEvent::Entry(entry, root_path, device_id, root_idx) => {
                 return self.integrate_entries(
@@ -2347,6 +2352,66 @@ mod tests {
             metadata_options: crate::TraversalOptions::default(),
             base_dir: None,
         }
+    }
+
+    #[test]
+    fn clean_candidate_publishing_follows_the_redraw_throttle() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("candidate");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("payload"), b"content").unwrap();
+        let mut traversal = Traversal::new();
+        let options = clean_walk_options();
+        let mut background = BackgroundTraversal::start_clean(
+            traversal.root_index,
+            &options,
+            vec![directory.path().to_owned()],
+            Some(0),
+            None,
+        )
+        .unwrap();
+        while background
+            .integrate_traversal_event(&mut traversal, background.event_rx.recv().unwrap())
+            .unwrap()
+            != Some(true)
+        {}
+        background.throttle = Some(Throttle::new(Duration::from_secs(3600), None));
+
+        background
+            .integrate_traversal_event(
+                &mut traversal,
+                TraversalEvent::CandidateStarted(0, directory.path().to_owned()),
+            )
+            .unwrap();
+        for entry in crate::walk::walk(
+            &path,
+            1,
+            crate::walk::Order::ParentFirst,
+            options.metadata_options,
+            |_| true,
+        ) {
+            background
+                .integrate_traversal_event(
+                    &mut traversal,
+                    TraversalEvent::Entry(entry.map(TraversalEntry), Arc::new(path.clone()), 0, 0),
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            background
+                .integrate_traversal_event(
+                    &mut traversal,
+                    TraversalEvent::CandidateFinished(0, true)
+                )
+                .unwrap(),
+            None,
+            "publishing one candidate must not force a redraw that rebuilds every hub row"
+        );
+        assert_eq!(
+            traversal.tree.children(traversal.root_index).count(),
+            1,
+            "the candidate is still published"
+        );
     }
 
     #[test]

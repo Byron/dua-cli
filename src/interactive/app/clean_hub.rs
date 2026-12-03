@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{HashMap, HashSet, hash_map},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -113,18 +113,19 @@ impl CleanHub {
             false,
             EntryCheck::Disabled,
         );
-        let mut parents = BTreeMap::new();
+        // Hashing avoids component-wise path comparisons, which dominate with many candidates.
+        let mut parents = HashMap::new();
         for entry in &candidates {
             *parents
                 .entry(entry.name.parent().expect("absolute candidate"))
                 .or_insert(0) += 1;
         }
-        let parents: BTreeSet<_> = parents
+        let parents: HashSet<_> = parents
             .into_iter()
             .filter(|(_, count)| *count > 1)
             .map(|(path, _)| path.to_owned())
             .collect();
-        let mut rows = BTreeMap::<PathBuf, HubRow>::new();
+        let mut rows = HashMap::<PathBuf, HubRow>::new();
         for mut entry in candidates {
             if let Some(parent) = entry
                 .name
@@ -136,14 +137,14 @@ impl CleanHub {
                 entry.name.clone_from(parent);
             }
             match rows.entry(entry.name.clone()) {
-                std::collections::btree_map::Entry::Vacant(slot) => {
+                hash_map::Entry::Vacant(slot) => {
                     let index = entry.index;
                     slot.insert(HubRow {
                         entry,
                         members: vec![index],
                     });
                 }
-                std::collections::btree_map::Entry::Occupied(mut slot) => {
+                hash_map::Entry::Occupied(mut slot) => {
                     let row = slot.get_mut();
                     row.entry.size += entry.size;
                     row.entry.mtime = row.entry.mtime.max(entry.mtime);
@@ -154,8 +155,13 @@ impl CleanHub {
         }
         let selected = self.selected_path().map(Path::to_owned);
         self.rows = rows.into_values().collect();
-        self.rows
-            .sort_by_key(|row| std::cmp::Reverse(row.entry.size));
+        self.rows.sort_by(|left, right| {
+            right
+                .entry
+                .size
+                .cmp(&left.entry.size)
+                .then_with(|| left.entry.name.cmp(&right.entry.name))
+        });
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
         if let Some(path) = selected {
             self.select_path(&path);
@@ -280,9 +286,20 @@ impl AppState {
         ))
     }
 
+    /// Rebuild the hub's rows, which cost time proportional to all candidates.
+    ///
+    /// Call it after anything adds, removes or replaces published candidates, as rows hold
+    /// tree indices that would otherwise go stale.
     pub(super) fn sync_clean_hub(&mut self, tree: &mut TreeView<'_>) {
         if let Some(hub) = &mut self.clean_hub {
             hub.update(tree.traversal, &mut self.navigation);
+        }
+        self.scope_clean_hub(tree);
+    }
+
+    /// Limit `tree` to the open candidate, as of the last [`Self::sync_clean_hub()`].
+    pub(super) fn scope_clean_hub(&self, tree: &mut TreeView<'_>) {
+        if let Some(hub) = &self.clean_hub {
             tree.scope = hub
                 .root
                 .map(|root| (root, Arc::clone(&self.navigation.matches)));

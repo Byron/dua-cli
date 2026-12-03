@@ -556,6 +556,7 @@ impl AppState {
                             && let Some((source_path, view_path)) = &previous_cleanup_view
                         {
                             let mut tree = self.tree_view(traversal);
+                            self.sync_clean_hub(&mut tree);
                             if let Some(source) = tree.index_at_path(source_path) {
                                 self.navigation.view_root = source;
                                 if self.glob_navigation.is_some() && let Some(glob) = &window.glob {
@@ -621,7 +622,8 @@ impl AppState {
         previous_selection: Option<&(PathBuf, usize)>,
         is_finished: bool,
     ) {
-        let tree_view = self.tree_view(traversal);
+        let mut tree_view = self.tree_view(traversal);
+        self.sync_clean_hub(&mut tree_view);
         self.update_entries(&tree_view);
 
         if !self.received_events {
@@ -989,7 +991,7 @@ impl AppState {
                 .as_ref()
                 .map(|navigation| Arc::clone(&navigation.matches)),
         };
-        self.sync_clean_hub(&mut tree);
+        self.scope_clean_hub(&mut tree);
         tree
     }
 
