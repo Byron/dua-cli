@@ -82,7 +82,7 @@ as possible there, and `dua i` is faster, which also is noticeable up on other p
 
 <csr-read-only-do-not-edit/>
 
-- 12 commits contributed to the release over the course of 20 calendar days.
+- 13 commits contributed to the release over the course of 20 calendar days.
 - 21 days passed between releases.
 - 5 commits were understood as [conventional](https://www.conventionalcommits.org).
 - 0 issues like '(#ID)' were seen in commit messages
@@ -94,6 +94,7 @@ as possible there, and `dua i` is faster, which also is noticeable up on other p
 <details><summary>view details</summary>
 
 - **Uncategorized**
+  - Release dua-cli v3.1.0 ([`eaa847e`](https://github.com/Byron/dua-cli/commit/eaa847e1d9818dba5b12d55b09ec311f19f09ebd))
   - Merge pull request #436 from Byron/linux-performance ([`6c436d5`](https://github.com/Byron/dua-cli/commit/6c436d58edd8ec5a0678038ee8b5d4ea895bd7fa))
   - Forward TUI batches from filesystem workers ([`87f9b11`](https://github.com/Byron/dua-cli/commit/87f9b1148196c03af5c83a63f5497e1a7541aa05))
   - Aggregate disk usage on filesystem workers ([`bfc6556`](https://github.com/Byron/dua-cli/commit/bfc6556aca31f656a8a5e99b54f9423d44f65fa7))

@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 7.0.0 (2026-12-03)
 
 A breaking release that cleans up the API a little, while adding on-stat-thread support for
 user-provided work via closure.
@@ -95,8 +95,8 @@ user-provided work via closure.
 
 <csr-read-only-do-not-edit/>
 
-- 9 commits contributed to the release over the course of 25 calendar days.
-- 25 days passed between releases.
+- 10 commits contributed to the release over the course of 29 calendar days.
+- 30 days passed between releases.
 - 5 commits were understood as [conventional](https://www.conventionalcommits.org).
 - 0 issues like '(#ID)' were seen in commit messages
 
@@ -107,6 +107,7 @@ user-provided work via closure.
 <details><summary>view details</summary>
 
 - **Uncategorized**
+  - Prepare changelog prior to release ([`2320109`](https://github.com/Byron/dua-cli/commit/23201096bf1c334e0017c133f6fec28875ad345e))
   - Merge pull request #436 from Byron/linux-performance ([`6c436d5`](https://github.com/Byron/dua-cli/commit/6c436d58edd8ec5a0678038ee8b5d4ea895bd7fa))
   - Introduce batch-only MultiWalk ([`3eb9cac`](https://github.com/Byron/dua-cli/commit/3eb9cacaf5ecb0c753fd006b6e933d1807ec2ddf))
   - Coalesce Linux traversal results across directories ([`60dae38`](https://github.com/Byron/dua-cli/commit/60dae38d3f5955c42e4866d283105d7be979c140))
