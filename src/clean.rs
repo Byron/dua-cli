@@ -34,6 +34,49 @@ pub fn is_cleanup_dir_name(name: &OsStr) -> bool {
     .is_ok()
 }
 
+/// Return the manifest that must sit next to a candidate named `name`, if any.
+///
+/// Without it, a directory merely shares the name: a Node installation's own
+/// `lib/node_modules` holds `npm` and global packages, not a project's dependencies.
+fn required_parent_manifest(name: &OsStr) -> Option<&'static str> {
+    if name == "target" {
+        Some("Cargo.toml")
+    } else if name == "node_modules" {
+        Some("package.json")
+    } else {
+        None
+    }
+}
+
+/// Return whether `path` lies inside a `node_modules` directory.
+///
+/// Packages there carry their own manifests and bundled `node_modules`, as `npm` does inside a
+/// Node installation, but those belong to the package rather than to a project.
+fn is_inside_node_modules(path: &Path) -> bool {
+    path.ancestors().skip(1).any(|ancestor| {
+        ancestor
+            .file_name()
+            .is_some_and(|name| name == "node_modules")
+    })
+}
+
+/// Project manifests found in a directory listing, so its children need no extra reads.
+#[derive(Clone, Copy)]
+struct Manifests {
+    cargo: bool,
+    package_json: bool,
+}
+
+impl Manifests {
+    fn contains(self, manifest: &str) -> bool {
+        match manifest {
+            "Cargo.toml" => self.cargo,
+            "package.json" => self.package_json,
+            _ => false,
+        }
+    }
+}
+
 pub(crate) enum DiscoveryEvent {
     Candidate { path: PathBuf, search_root: PathBuf },
     Progress { entries: u64, io_errors: u64 },
@@ -120,7 +163,7 @@ pub(crate) fn discover(
         };
         // Finish an ancestor input before nested inputs, preserving each input's depth budget.
         let mut pending = VecDeque::from([(root.clone(), 0, None)]);
-        while let Some((path, level, parent_has_cargo)) = pending.pop_front() {
+        while let Some((path, level, parent_manifests)) = pending.pop_front() {
             if !progress.send(&mut send, false) {
                 return;
             }
@@ -144,12 +187,16 @@ pub(crate) fn discover(
             }
             let name = path.file_name().unwrap_or_default();
             let qualifies = is_cleanup_dir_name(name)
-                && if name == "target" {
-                    parent_has_cargo.unwrap_or_else(|| {
-                        path.parent().is_some_and(|parent| {
-                            has_regular_file(parent, "Cargo.toml", &mut progress, &mut send)
-                        })
-                    })
+                && !(name == "node_modules" && is_inside_node_modules(&path))
+                && if let Some(manifest) = required_parent_manifest(name) {
+                    parent_manifests.map_or_else(
+                        || {
+                            path.parent().is_some_and(|parent| {
+                                has_regular_file(parent, manifest, &mut progress, &mut send)
+                            })
+                        },
+                        |manifests: Manifests| manifests.contains(manifest),
+                    )
                 } else if name == ".venv" || name == "venv" {
                     has_regular_file(&path, "pyvenv.cfg", &mut progress, &mut send)
                 } else {
@@ -201,10 +248,13 @@ pub(crate) fn discover(
             if has("HEAD", false) && has("objects", true) && has("refs", true) {
                 continue;
             }
-            let has_cargo = has("Cargo.toml", false);
+            let manifests = Manifests {
+                cargo: has("Cargo.toml", false),
+                package_json: has("package.json", false),
+            };
             pending.extend(entries.into_iter().filter_map(|(name, kind)| {
                 (kind.is_dir() && !is_git_dir_name(&name))
-                    .then(|| (path.join(name), level + 1, Some(has_cargo)))
+                    .then(|| (path.join(name), level + 1, Some(manifests)))
             }));
         }
     }
@@ -255,7 +305,7 @@ fn read_directory(
                 if kind.is_dir()
                     || matches!(
                         name.to_str(),
-                        Some("Cargo.toml" | "pyvenv.cfg" | "HEAD" | ".git")
+                        Some("Cargo.toml" | "package.json" | "pyvenv.cfg" | "HEAD" | ".git")
                     )
                 {
                     result.push((name, kind));
@@ -355,6 +405,13 @@ mod tests {
         path
     }
 
+    /// Create `project/node_modules` beside the `package.json` that makes it a candidate.
+    fn node_project(root: &Path, project: &str) -> PathBuf {
+        let project = directory(root, project);
+        fs::write(project.join("package.json"), "{}").unwrap();
+        directory(&project, "node_modules")
+    }
+
     #[test]
     fn matches_cleanup_names() {
         for name in [
@@ -399,15 +456,15 @@ mod tests {
     fn discovers_qualified_directories_and_prunes_claimed_subtrees() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
-        let node = directory(&root, "web/node_modules");
+        let node = node_project(&root, "web");
         directory(&node, "nested/node_modules");
         let target = directory(&root, "rust/target");
         fs::write(root.join("rust/Cargo.toml"), "").unwrap();
         let venv = directory(&root, "python/.venv");
         fs::write(venv.join("pyvenv.cfg"), "").unwrap();
         let cache = directory(&root, "misc/__pycache__");
-        let below_target = directory(&root, "ordinary/target/nested/node_modules");
-        let below_venv = directory(&root, "ordinary/venv/nested/node_modules");
+        let below_target = node_project(&root, "ordinary/target/nested");
+        let below_venv = node_project(&root, "ordinary/venv/nested");
         directory(&root, "ordinary/venv/pyvenv.cfg");
         directory(&root, "metadata/.git/node_modules");
         fs::write(root.join("target"), "a file is not a candidate").unwrap();
@@ -424,10 +481,34 @@ mod tests {
     }
 
     #[test]
+    fn node_modules_needs_a_package_json_beside_it_and_no_enclosing_node_modules() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        // Node installations keep npm and global packages in `lib/node_modules`, with no
+        // `package.json` beside it. Deleting it breaks npm for that Node version.
+        let installation = directory(&root, "mise/installs/node/24.13.0/lib/node_modules");
+        // npm itself is a package with a manifest, and its bundled dependencies sit beside it.
+        let bundled = node_project(&installation, "npm");
+        let project = node_project(&root, "work/web");
+
+        assert_eq!(scan(vec![root.clone()], options(), None).0, vec![project]);
+        assert_eq!(
+            scan(vec![installation], options(), Some(0)).0,
+            Vec::<PathBuf>::new(),
+            "an explicit input needs the manifest too"
+        );
+        assert_eq!(
+            scan(vec![bundled], options(), Some(0)).0,
+            Vec::<PathBuf>::new(),
+            "a package's dependencies are not a project's"
+        );
+    }
+
+    #[test]
     fn depth_limits_discovery_and_an_input_candidate_has_depth_zero() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
-        let direct = directory(&root, "node_modules");
+        let direct = node_project(&root, ".");
         let nested = directory(&root, "project/__pycache__");
         assert_eq!(
             scan(vec![root.clone()], options(), Some(0)).0,
@@ -454,8 +535,8 @@ mod tests {
     fn overlapping_inputs_do_not_duplicate_or_nest_candidates() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
-        let artifact = directory(&root, "project/node_modules");
-        let nested = directory(&artifact, "inner/node_modules");
+        let artifact = node_project(&root, "project");
+        let nested = node_project(&artifact, "inner");
         assert_eq!(
             scan(
                 vec![nested, artifact.clone(), root.clone(), root.join(".")],
@@ -471,13 +552,13 @@ mod tests {
     fn exclusions_keep_the_original_search_root_scope() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
-        directory(&root, "node_modules");
-        let nested = directory(&root, "project/node_modules");
+        node_project(&root, ".");
+        let nested = node_project(&root, "project");
         directory(&root, "ignored/__pycache__");
         directory(&root, "bare.git/objects");
         directory(&root, "bare.git/refs");
         fs::write(root.join("bare.git/HEAD"), "ref: refs/heads/main\n").unwrap();
-        directory(&root, "bare.git/node_modules");
+        node_project(&root, "bare.git");
         let patterns = root.join("patterns");
         fs::write(&patterns, "/node_modules/\n").unwrap();
         let mut opts = options();
@@ -490,7 +571,7 @@ mod tests {
     fn refresh_uses_the_supplied_discovery_root() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
-        let artifact = directory(&root, "project/node_modules");
+        let artifact = node_project(&root, "project");
         let project = root.join("project");
         let patterns = root.join("patterns");
         fs::write(&patterns, "/node_modules/\n").unwrap();
@@ -546,6 +627,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
         let real = directory(&root, "real/__pycache__");
+        fs::write(root.join("package.json"), "{}").unwrap();
         symlink(root.join("real"), root.join("node_modules")).unwrap();
         directory(&root, "rust/target");
         fs::write(root.join("manifest"), "").unwrap();
