@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 3.1.0 (2026-12-03)
 
 This release is much faster on Linux, where `stat`ing files can be so fast that other
 parts of the system turned out to be the bottleneck. `dua a` should now be as fast
@@ -82,8 +82,8 @@ as possible there, and `dua i` is faster, which also is noticeable up on other p
 
 <csr-read-only-do-not-edit/>
 
-- 12 commits contributed to the release over the course of 16 calendar days.
-- 16 days passed between releases.
+- 12 commits contributed to the release over the course of 20 calendar days.
+- 21 days passed between releases.
 - 5 commits were understood as [conventional](https://www.conventionalcommits.org).
 - 0 issues like '(#ID)' were seen in commit messages
 
