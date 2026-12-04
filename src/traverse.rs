@@ -2375,7 +2375,7 @@ mod tests {
             .unwrap()
             != Some(true)
         {}
-        background.throttle = Some(Throttle::new(Duration::from_secs(3600), None));
+        background.throttle = Some(Throttle::without_ticks());
 
         background
             .integrate_traversal_event(
