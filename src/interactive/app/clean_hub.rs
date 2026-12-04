@@ -382,6 +382,7 @@ impl AppState {
             let hub = self.clean_hub.as_mut().expect("cleanup hub");
             let all = keys.toggle_all.matches(key) || keys.mark_cleanup.matches(key);
             let toggle = !keys.mark_for_deletion.matches(key) && !keys.mark_cleanup.matches(key);
+            let mut indices = Vec::new();
             for (_, row) in hub
                 .rows
                 .iter()
@@ -394,14 +395,13 @@ impl AppState {
                             .iter()
                             .all(|index| pane.marked().contains_key(index))
                     });
-                for &index in &row.members {
-                    window.mark = window
-                        .mark
-                        .take()
-                        .unwrap_or_default()
-                        .toggle_index(index, tree, true, unmark);
-                }
+                indices.extend(row.members.iter().map(|&index| (index, unmark)));
             }
+            window.mark = window
+                .mark
+                .take()
+                .unwrap_or_default()
+                .toggle_indices(indices, tree, true);
             if keys.mark_for_deletion.matches(key) || keys.toggle_mark_and_move_down.matches(key) {
                 hub.move_selection(CursorDirection::Down);
             }

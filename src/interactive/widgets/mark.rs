@@ -15,7 +15,7 @@ use itertools::Itertools;
 use std::{
     borrow::Borrow,
     collections::{BTreeMap, btree_map::Entry},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 use tui::{
     buffer::Buffer,
@@ -82,30 +82,44 @@ impl MarkPane {
         }
     }
     pub fn toggle_index(
-        mut self,
+        self,
         index: TreeIndex,
         tree_view: &TreeView<'_>,
         is_dir: bool,
         toggle: bool,
     ) -> Option<Self> {
-        match self.marked.entry(index) {
-            Entry::Vacant(entry) => {
-                if let Some(e) = tree_view.tree().entry(index) {
-                    let sorting_index = self.last_sorting_index + 1;
-                    self.last_sorting_index = sorting_index;
-                    entry.insert(EntryMark {
-                        size: e.size,
-                        path: tree_view.path_of(index),
-                        index: sorting_index,
-                        num_errors_during_deletion: 0,
-                        is_dir,
-                        entry_count: e.entry_count,
-                    });
+        self.toggle_indices([(index, toggle)], tree_view, is_dir)
+    }
+
+    /// Mark each index, or unmark it if its `toggle` is set and it is marked already.
+    ///
+    /// Totals are recalculated once, so marking many entries costs no more than one.
+    pub fn toggle_indices(
+        mut self,
+        indices: impl IntoIterator<Item = (TreeIndex, bool)>,
+        tree_view: &TreeView<'_>,
+        is_dir: bool,
+    ) -> Option<Self> {
+        for (index, toggle) in indices {
+            match self.marked.entry(index) {
+                Entry::Vacant(entry) => {
+                    if let Some(e) = tree_view.tree().entry(index) {
+                        let sorting_index = self.last_sorting_index + 1;
+                        self.last_sorting_index = sorting_index;
+                        entry.insert(EntryMark {
+                            size: e.size,
+                            path: tree_view.path_of(index),
+                            index: sorting_index,
+                            num_errors_during_deletion: 0,
+                            is_dir,
+                            entry_count: e.entry_count,
+                        });
+                    }
                 }
-            }
-            Entry::Occupied(entry) => {
-                if toggle {
-                    entry.remove();
+                Entry::Occupied(entry) => {
+                    if toggle {
+                        entry.remove();
+                    }
                 }
             }
         }
@@ -496,24 +510,21 @@ impl MarkPane {
 }
 
 pub fn calculate_size_and_count(marked: &EntryMarkMap) -> (u128, u64) {
-    let entries: Vec<&EntryMark> = marked
-        .values()
-        .sorted_by(|a, b| Ord::cmp(&a.path, &b.path))
-        .collect();
+    let entries = marked.values().sorted_by(|a, b| Ord::cmp(&a.path, &b.path));
 
     let mut size = 0u128;
     let mut item_count = 0u64;
-    for (idx, entry) in entries.iter().enumerate() {
-        let mut is_subdirectory = false;
-        for other in &entries[0..idx] {
-            if other.is_dir && entry.path.starts_with(&other.path) {
-                is_subdirectory = true;
-                break;
-            }
+    // Paths order by component, so everything below a directory directly follows it and only
+    // the last counted directory can contain an entry. A pairwise check was quadratic.
+    let mut counted_dir: Option<&Path> = None;
+    for entry in entries {
+        if counted_dir.is_some_and(|dir| entry.path.starts_with(dir)) {
+            continue;
         }
-        if !is_subdirectory {
-            size += entry.size;
-            item_count += entry.entry_count.unwrap_or(1);
+        size += entry.size;
+        item_count += entry.entry_count.unwrap_or(1);
+        if entry.is_dir {
+            counted_dir = Some(&entry.path);
         }
     }
     (size, item_count)
@@ -992,5 +1003,38 @@ mod mark_pane_tests {
         );
 
         assert_eq!(calculate_size_and_count(&marked), (15u128, 3u64));
+    }
+
+    #[test]
+    fn size_and_count_skip_only_entries_inside_marked_directories() {
+        let marked = [
+            ("root/a", 1, true),
+            ("root/a/nested", 10, true),
+            ("root/a/nested/file", 100, false),
+            ("root/ab", 1_000, true),
+            ("root/ab/file", 10_000, false),
+            ("root/file", 100_000, false),
+            ("root/file.d/inside", 1_000_000, false),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (path, size, is_dir))| {
+            (
+                TreeIndex::new(index),
+                EntryMark {
+                    size,
+                    path: PathBuf::from(path),
+                    is_dir,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect::<EntryMarkMap>();
+
+        assert_eq!(
+            calculate_size_and_count(&marked),
+            (1_101_001u128, 4u64),
+            "a sibling that extends a directory's name is not inside it, nor is a file a container"
+        );
     }
 }
