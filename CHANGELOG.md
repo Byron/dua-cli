@@ -5,6 +5,71 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 3.1.1 (2026-12-04)
+
+### Performance
+
+- <csr-id-6f9552220f6f4fbd5e146dd43a5a7209cb0d2a42/> keep `dua clean` responsive with many candidates
+  Every finished candidate forced a redraw, and every redraw, keypress and
+  `tree_view()` call rebuilt all hub rows. Total work grew quadratically with
+  the number of candidates, so scans slowed down over time and starved input.
+  
+  Throttle candidate publishing like other traversal updates. Rebuild hub rows
+  only where published candidates change, and let `tree_view()` reuse the last
+  rows for scoping. Group rows with hash lookups instead of ordered path
+  comparisons, keeping size-then-path order.
+  
+  On a 212 GB tree with about 12,500 candidates (macOS, 8 threads), the
+  interactive scan took over 10 minutes and was stopped at about half its
+  rows; it now takes 41 s, the same as draining its events without a UI.
+  After the scan, a hub rebuild fell from 69 ms to 28 ms and now runs only
+  when candidates change; a keypress fell from 168 ms to 15 ms.
+- <csr-id-1b1d1d31747fcf7218ed2f514a0dfa4beb52e07e/> mark many entries without quadratic totals
+  Recalculating marked totals compared every marked path with every earlier
+  one, and the hub did that after each member it marked. Marking a group of
+  267 candidates took 440 ms; marking all of them would not finish.
+  
+  Sorted paths place everything below a directory directly after it, so one
+  pass that remembers the last counted directory gives the same totals.
+  `MarkPane::toggle_indices()` marks many entries and recalculates once,
+  which the hub now uses for groups and for marking all candidates.
+  
+  Marking that group now takes 3 ms, and marking all 13,600 candidates 35 ms.
+- <csr-id-139be188fbaacf59c2af70ecd50baec8cd9fe6e5/> build only the visible rows of lists
+  ratatui's `List` collects every item, so each frame formatted and shortened
+  every row, visible or not. With about 12,500 cleanup candidates a redraw
+  took 15 ms, and once the marked-items pane narrowed the hub, shortening
+  every long path made it 40 ms.
+  
+  Compute the visible window with ratatui's scrolling rules for single-line
+  items and only build the rows inside it. A keypress in the hub now takes
+  under 1 ms, whether entries are marked or not.
+
+### Commit Statistics
+
+<csr-read-only-do-not-edit/>
+
+- 6 commits contributed to the release.
+- 1 day passed between releases.
+- 3 commits were understood as [conventional](https://www.conventionalcommits.org).
+- 0 issues like '(#ID)' were seen in commit messages
+
+### Commit Details
+
+<csr-read-only-do-not-edit/>
+
+<details><summary>view details</summary>
+
+- **Uncategorized**
+  - Merge pull request #443 from robinstark/faster-lists-and-marks ([`d2eaaca`](https://github.com/Byron/dua-cli/commit/d2eaaca880b864f44fc86f40d57db31de5104bf9))
+  - Merge pull request #442 from robinstark/clean-hub-throttle ([`c239f83`](https://github.com/Byron/dua-cli/commit/c239f834ddf4862a9e32cf98daf3f275a431f1a2))
+  - Review ([`2178eeb`](https://github.com/Byron/dua-cli/commit/2178eeb859dfc2e31ce63c6a8e4635f53d2d26d7))
+  - Keep `dua clean` responsive with many candidates ([`6f95522`](https://github.com/Byron/dua-cli/commit/6f9552220f6f4fbd5e146dd43a5a7209cb0d2a42))
+  - Mark many entries without quadratic totals ([`1b1d1d3`](https://github.com/Byron/dua-cli/commit/1b1d1d31747fcf7218ed2f514a0dfa4beb52e07e))
+  - Build only the visible rows of lists ([`139be18`](https://github.com/Byron/dua-cli/commit/139be188fbaacf59c2af70ecd50baec8cd9fe6e5))
+
+</details>
+
 ## 3.1.0 (2026-12-03)
 
 This release is much faster on Linux, where `stat`ing files can be so fast that other
