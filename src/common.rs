@@ -143,6 +143,13 @@ impl Throttle {
         instance
     }
 
+    #[cfg(test)]
+    pub(crate) fn without_ticks() -> Self {
+        Self {
+            trigger: Arc::default(),
+        }
+    }
+
     /// Return `true` if we are not currently throttled.
     pub(crate) fn can_update(&self) -> bool {
         self.trigger.swap(false, Ordering::Relaxed)
