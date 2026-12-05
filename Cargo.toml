@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/dua-lib"]
+members = ["crates/dua-core"]
 resolver = "3"
 
 [workspace.package]
@@ -50,10 +50,16 @@ api-check = ["cargo", "api-check", "release"]
 
 [package.metadata.api-check]
 profiles = [
-    { default-features = false, features = [] },
-    { default-features = false, features = ["tui-crossplatform"] },
-    { default-features = false, features = ["trash-move"] },
-    { default-features = true, features = [] },
+    { default-features = false, features = [
+    ] },
+    { default-features = false, features = [
+        "tui-crossplatform",
+    ] },
+    { default-features = false, features = [
+        "trash-move",
+    ] },
+    { default-features = true, features = [
+    ] },
 ]
 recursive = true
 
@@ -69,7 +75,7 @@ tui-crossplatform = [
 trash-move = ["trash"]
 
 [dependencies]
-dua-core = { path = "crates/dua-lib", version = "^7.0.0" }
+dua-core = { path = "crates/dua-core", version = "^7.0.0" }
 clap = { version = "4.0.29", features = ["derive", "env"] }
 clap_complete = "4.5.54"
 byte-unit = { version = "5.2.5", features = ["u128"] }
@@ -78,7 +84,8 @@ num_cpus = "1.10.0"
 anyhow = "1.0.31"
 inferno = { version = "0.12.8", default-features = false }
 trash = { version = "5.3.0", optional = true, default-features = false, features = [
-    "coinit_apartmentthreaded", "chrono"
+    "coinit_apartmentthreaded",
+    "chrono",
 ] }
 chrono = { version = "0.4.31", default-features = false, features = ["std"] }
 
@@ -114,7 +121,9 @@ shlex = "2.0.1"
 filesize = "0.2.0"
 
 [target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))'.dependencies]
-trash = { version = "5.3.0", optional = true, default-features = false, features = ["freedesktop"] }
+trash = { version = "5.3.0", optional = true, default-features = false, features = [
+    "freedesktop",
+] }
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = { version = "0.3.18", optional = true }
