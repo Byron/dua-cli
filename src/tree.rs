@@ -310,6 +310,42 @@ mod tests {
     }
 
     #[test]
+    fn tree_is_written_in_few_write_calls() {
+        struct CountWrites(usize);
+        impl io::Write for CountWrites {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0 += 1;
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..100 {
+            std::fs::write(dir.path().join(format!("file{i}")), b"x").unwrap();
+        }
+
+        let mut out = CountWrites(0);
+        aggregate_tree(
+            (&mut out, false),
+            None::<Vec<u8>>,
+            walk_options(),
+            ByteFormat::Bytes,
+            vec![dir.path().to_owned()],
+            1,
+            true,
+            true,
+        )
+        .unwrap();
+        assert!(
+            out.0 < 10,
+            "101 lines must be batched, got {} writes",
+            out.0
+        );
+    }
+
+    #[test]
     fn depth_limits_how_far_the_tree_descends() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("nested")).unwrap();
