@@ -6,7 +6,7 @@ use crate::traverse::{BackgroundTraversal, Traversal, Tree, TreeIndex};
 use crate::{ByteFormat, WalkOptions, WalkResult};
 use anyhow::{Context, Result};
 use owo_colors::AnsiColors as Color;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::PathBuf;
 
 /// Traverse `paths` and write an indented tree of their disk usage to `out`, descending up to
@@ -174,6 +174,10 @@ fn write_aggregate_tree(
     output_options: (ByteFormat, bool),
     num_errors: u64,
 ) -> io::Result<()> {
+    // The tree is written only once complete, but stdout is line-buffered, which costs one
+    // `write` syscall per entry.
+    let mut out = io::BufWriter::new(out);
+    let out = &mut out;
     if sort_by_size_in_bytes {
         roots.sort_by_key(|root| traversal.tree.size(*root));
     }
@@ -194,7 +198,7 @@ fn write_aggregate_tree(
     if roots.len() > 1 && compute_total {
         write_entry(out, "total", total, false, num_errors, 0, output_options)?;
     }
-    Ok(())
+    out.flush()
 }
 
 pub(crate) fn metadata_io_error_count(tree: &Tree, roots: &[TreeIndex]) -> u64 {
