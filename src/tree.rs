@@ -6,7 +6,7 @@ use crate::traverse::{BackgroundTraversal, Traversal, Tree, TreeIndex};
 use crate::{ByteFormat, WalkOptions, WalkResult};
 use anyhow::{Context, Result};
 use owo_colors::AnsiColors as Color;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::PathBuf;
 
 /// Traverse `paths` and write an indented tree of their disk usage to `out`, descending up to
@@ -174,10 +174,6 @@ fn write_aggregate_tree(
     output_options: (ByteFormat, bool),
     num_errors: u64,
 ) -> io::Result<()> {
-    // The tree is written only once complete, but stdout is line-buffered, which costs one
-    // `write` syscall per entry.
-    let mut out = io::BufWriter::new(out);
-    let out = &mut out;
     if sort_by_size_in_bytes {
         roots.sort_by_key(|root| traversal.tree.size(*root));
     }
@@ -198,7 +194,7 @@ fn write_aggregate_tree(
     if roots.len() > 1 && compute_total {
         write_entry(out, "total", total, false, num_errors, 0, output_options)?;
     }
-    out.flush()
+    Ok(())
 }
 
 pub(crate) fn metadata_io_error_count(tree: &Tree, roots: &[TreeIndex]) -> u64 {
@@ -307,42 +303,6 @@ mod tests {
             .lines()
             .map(str::to_owned)
             .collect()
-    }
-
-    #[test]
-    fn tree_is_written_in_few_write_calls() {
-        struct CountWrites(usize);
-        impl io::Write for CountWrites {
-            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-                self.0 += 1;
-                Ok(buf.len())
-            }
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
-        let dir = tempfile::tempdir().unwrap();
-        for i in 0..100 {
-            std::fs::write(dir.path().join(format!("file{i}")), b"x").unwrap();
-        }
-
-        let mut out = CountWrites(0);
-        aggregate_tree(
-            (&mut out, false),
-            None::<Vec<u8>>,
-            walk_options(),
-            ByteFormat::Bytes,
-            vec![dir.path().to_owned()],
-            1,
-            true,
-            true,
-        )
-        .unwrap();
-        assert!(
-            out.0 < 10,
-            "101 lines must be batched, got {} writes",
-            out.0
-        );
     }
 
     #[test]
