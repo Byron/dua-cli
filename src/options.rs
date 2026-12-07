@@ -292,6 +292,9 @@ pub enum Command {
         once: Option<String>,
     },
     /// Compare two traversal snapshots
+    ///
+    /// Roots match by stored position and path. Adding, removing, or reordering roots can
+    /// make unchanged entries appear as additions and removals.
     Diff {
         /// Earlier traversal snapshot.
         #[clap(value_name = "OLD")]

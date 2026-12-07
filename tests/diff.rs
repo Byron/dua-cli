@@ -588,6 +588,25 @@ fn tree_resets_between_roots() {
 }
 
 #[test]
+fn roots_match_by_position_even_when_sorted() {
+    let mut traversal = Traversal::new();
+    let synthetic = traversal.root_index;
+    let removed = add(&mut traversal, synthetic, "a", 1, false);
+    let unchanged = add(&mut traversal, synthetic, "b", 2, false);
+
+    assert_eq!(
+        diff_at_depth(
+            replay_roots(&traversal, &[removed, unchanged]),
+            replay_roots(&traversal, &[unchanged]),
+            false,
+            None,
+            0,
+        ),
+        "- 1 b a\n+ 2 b b\n- 2 b b\n\nChanges: 3\n"
+    );
+}
+
+#[test]
 fn terminal_output_colors_changes_and_context() {
     let mut old = fixture(true);
     let mut new = fixture(false);
