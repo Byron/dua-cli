@@ -884,6 +884,7 @@ fn snapshot_roundtrip_is_read_only() -> Result<()> {
         std::slice::from_ref(&root),
         std::path::Path::to_path_buf,
     )?;
+    scanned.state.open_root = true;
     scanned.traverse_and_export(snapshot_path.clone(), Some(2))?;
     assert_eq!(
         fs::read(&snapshot_path)?,
@@ -891,8 +892,11 @@ fn snapshot_roundtrip_is_read_only() -> Result<()> {
         "export waits for the traversal to finish"
     );
     scanned.run_until_traversed(&mut terminal, into_events([]))?;
+    assert_eq!(scanned.state.entries.len(), 3);
 
     let snapshot = dua::snapshot::read(fs::File::open(&snapshot_path)?)?;
+    assert_eq!(snapshot.roots.len(), 1);
+    assert_eq!(snapshot.traversal.tree.path_of(snapshot.roots[0]), root);
     let root_paths = snapshot
         .roots
         .iter()
@@ -913,7 +917,7 @@ fn snapshot_roundtrip_is_read_only() -> Result<()> {
         ByteFormat::Metric,
         true,
         root_paths,
-        None,
+        true,
         Config::default(),
         snapshot.traversal,
         Some(snapshot_load_duration),
@@ -924,6 +928,15 @@ fn snapshot_roundtrip_is_read_only() -> Result<()> {
     assert_eq!(app.state.stats.elapsed, Some(snapshot_load_duration));
     assert!(app.state.scan.is_none(), "import starts no traversal");
     assert!(app.state.gitignored_entries.is_none());
+    assert_eq!(
+        app.state.entries.len(),
+        3,
+        "a single directory snapshot opens inside the directory"
+    );
+
+    app.process_events_once(&mut terminal, into_codes("u"))?;
+    assert_eq!(app.state.entries.len(), 1);
+    assert_eq!(app.state.entries[0].name, root);
 
     fs::remove_file(root.join("a"))?;
     app.process_events(&mut terminal, into_codes("o"))?;

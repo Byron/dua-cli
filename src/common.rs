@@ -263,8 +263,8 @@ pub struct WalkOptions {
     pub ignore_patterns: Option<IgnorePatterns>,
     /// The directory the traversal logically runs in, replacing the process working
     /// directory as the base that ignore patterns and relative paths are matched
-    /// against. Set when a sole input directory was expanded into its entries instead
-    /// of being entered with `set_current_dir` - e.g. beyond `MAX_PATH` on Windows.
+    /// against. Set when a sole input directory cannot be entered with `set_current_dir`,
+    /// for example beyond `MAX_PATH` on Windows.
     /// `None` uses the process working directory.
     pub base_dir: Option<PathBuf>,
     /// Platform-specific metadata requested during traversal.
@@ -316,7 +316,7 @@ impl WalkOptions {
         walk::MultiWalk,
         impl Fn(usize, &walk::Entry) -> bool + use<>,
     ) {
-        let (indexed_roots, descend, is_excluded) = self.prepare_roots(roots);
+        let (indexed_roots, descend, is_excluded) = self.prepare_roots(roots, false);
         let descend = move |root_idx, entry: &walk::Entry| descend(root_idx, entry);
         let builder = walk::MultiWalk::prepare(self.threads, order, self.metadata_options);
         #[cfg(any(windows, target_os = "macos"))]
@@ -335,10 +335,11 @@ impl WalkOptions {
         &self,
         roots: Vec<WalkRoot>,
         skip_root: bool,
+        filter_root_children: bool,
         order: walk::Order,
         visit: impl Fn(usize, usize, Vec<Result<walk::Entry, walk::Error>>) + Send + Sync + 'static,
     ) -> walk::MultiWalk {
-        let (indexed_roots, descend, is_excluded) = self.prepare_roots(roots);
+        let (indexed_roots, descend, is_excluded) = self.prepare_roots(roots, filter_root_children);
         let descend = move |root_idx, entry: &walk::Entry| descend(root_idx, entry);
         let builder = walk::MultiWalk::prepare(self.threads, order, self.metadata_options)
             .visit_batches(move |worker_idx, root_idx, mut entries| {
@@ -364,7 +365,24 @@ impl WalkOptions {
     fn prepare_roots(
         &self,
         roots: Vec<WalkRoot>,
+        filter_root_children: bool,
     ) -> (Vec<IndexedRoot>, ExcludeEntry, ExcludeEntry) {
+        let filtered_root = match roots.as_slice() {
+            [root] if filter_root_children => Some(root),
+            _ => None,
+        };
+        let filtered_root_index = filtered_root.map(|root| root.index);
+        // Resolve the directory once so visibility and descent use the same set of child names.
+        let ignored_root_children = filtered_root
+            .filter(|_| !self.ignore_dirs.is_empty())
+            .and_then(|root| gix::path::realpath(&root.path).ok())
+            .map_or_else(HashSet::new, |directory| {
+                self.ignore_dirs
+                    .iter()
+                    .filter(|path| path.parent() == Some(directory.as_path()))
+                    .filter_map(|path| path.file_name().map(ToOwned::to_owned))
+                    .collect()
+            });
         let num_roots = roots
             .iter()
             .map(|root| root.index)
@@ -395,16 +413,21 @@ impl WalkOptions {
         );
         let ignore_dirs = self.ignore_dirs.clone();
         let ignored_basenames = ignored_directory_basenames(&ignore_dirs);
-        // `base_dir` stands in for the working directory when the input directory
-        // was expanded into its entries instead of being entered, so that ignore
-        // patterns see the same relative paths they would have seen after a
-        // successful `set_current_dir`.
+        // `base_dir` lets ignore patterns use the input directory when `set_current_dir` fails.
         let cwd = self
             .base_dir
             .clone()
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_default();
         let cross_filesystems = self.cross_filesystems;
+        let on_root_filesystem = Arc::new(move |root_idx: usize, entry: &walk::Entry| {
+            cross_filesystems
+                || entry
+                    .metadata
+                    .as_ref()
+                    .and_then(|metadata| metadata.as_ref().ok())
+                    .is_none_or(|metadata| crossdev::is_same_device(device_ids[root_idx], metadata))
+        });
 
         // Excluding an entry means pruning it from the walk *and* from the emitted events, so the
         // predicate is shared between the two. It short-circuits on the pattern set being empty to
@@ -412,7 +435,16 @@ impl WalkOptions {
         let is_excluded: ExcludeEntry = {
             let patterns = self.ignore_patterns.clone();
             let cwd = cwd.clone();
+            let on_root_filesystem = Arc::clone(&on_root_filesystem);
             Arc::new(move |root_idx: usize, entry: &walk::Entry| {
+                if filtered_root_index == Some(root_idx)
+                    && entry.depth == 1
+                    && (entry.file_type.is_symlink()
+                        || ignored_root_children.contains(&entry.file_name)
+                        || !on_root_filesystem(root_idx, entry))
+                {
+                    return true;
+                }
                 let Some((patterns, pattern_root)) =
                     patterns.as_ref().zip(root_paths[root_idx].as_deref())
                 else {
@@ -426,14 +458,7 @@ impl WalkOptions {
         };
         let is_excluded_while_walking = Arc::clone(&is_excluded);
         let descend: ExcludeEntry = Arc::new(move |root_idx: usize, entry: &walk::Entry| {
-            (cross_filesystems
-                || entry
-                    .metadata
-                    .as_ref()
-                    .and_then(|metadata| metadata.as_ref().ok())
-                    .is_none_or(|metadata| {
-                        crossdev::is_same_device(device_ids[root_idx], metadata)
-                    }))
+            on_root_filesystem(root_idx, entry)
                 && (entry.depth == 0
                     || !ignore_directory_entry(entry, &ignored_basenames, |path| {
                         ignore_directory(path, &ignore_dirs, &cwd)
@@ -475,6 +500,19 @@ pub fn canonicalize_ignore_dirs(ignore_dirs: &[PathBuf]) -> BTreeSet<PathBuf> {
     dirs
 }
 
+/// Use a shorter path for filesystem access when the process is already in `cwd`.
+#[must_use]
+pub fn path_for_access<'a>(path: &'a Path, cwd: Option<&Path>) -> &'a Path {
+    let Some(relative) = cwd.and_then(|cwd| path.strip_prefix(cwd).ok()) else {
+        return path;
+    };
+    if relative.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        relative
+    }
+}
+
 /// Return the path that ignore patterns are matched against, or `None` if there is none.
 ///
 /// `dua` reports entries by their path relative to the current directory `cwd` - it even changes into
@@ -487,7 +525,7 @@ pub(crate) fn pattern_relative_path<'a>(
     traversal_root: &Path,
 ) -> Option<&'a Path> {
     if path.is_relative() {
-        return Some(path);
+        return Some(path.strip_prefix(".").unwrap_or(path));
     }
     path.strip_prefix(cwd)
         .or_else(|_| path.strip_prefix(traversal_root))

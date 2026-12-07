@@ -102,7 +102,7 @@ impl AppState {
                 None,
             )?
         } else {
-            BackgroundTraversal::start(
+            BackgroundTraversal::start_with_initial_directory(
                 traversal.root_index,
                 &self.walk_options,
                 self.root_paths.clone(),
@@ -112,6 +112,7 @@ impl AppState {
                     .map(|_| self.root_paths.as_slice()),
                 false,
                 true,
+                self.initial_directory.as_deref(),
             )?
         };
         self.navigation_mut().view_root = traversal.root_index;
@@ -128,6 +129,21 @@ impl AppState {
         self.parent_scan_target(tree).is_some()
     }
 
+    pub(super) fn open_root_if_ready(&mut self, traversal: &Traversal) {
+        if !self.open_root {
+            return;
+        }
+        let mut roots = traversal.tree.children(traversal.root_index);
+        if let Some(root) = roots.next()
+            && roots.next().is_none()
+            && traversal.tree.data(root).is_some_and(|entry| entry.is_dir)
+        {
+            self.navigation.view_root = root;
+            self.navigation.bookmarks.insert(traversal.root_index, root);
+            self.open_root = false;
+        }
+    }
+
     /// Return the path displayed for the current view without resolving snapshot paths on disk.
     pub(super) fn display_path(&self, tree_view: &TreeView<'_>) -> PathBuf {
         if self.read_only {
@@ -137,6 +153,10 @@ impl AppState {
             } else {
                 path
             }
+        } else if self.open_root
+            && let [path] = self.root_paths.as_slice()
+        {
+            path.clone()
         } else {
             tree_view.current_path(self.navigation().view_root)
         }
@@ -622,6 +642,7 @@ impl AppState {
         previous_selection: Option<&(PathBuf, usize)>,
         is_finished: bool,
     ) {
+        self.open_root_if_ready(traversal);
         let mut tree_view = self.tree_view(traversal);
         self.sync_clean_hub(&mut tree_view);
         self.update_entries(&tree_view);
@@ -649,11 +670,12 @@ impl AppState {
         self.reset_message(); // force "scanning" to appear
     }
 
-    pub(crate) fn entry_check(&self) -> EntryCheck {
-        EntryCheck::new(
-            self.scan.is_some() || self.is_deleting(),
-            self.allow_entry_check && !self.read_only,
-        )
+    pub(crate) fn entry_check(&self) -> EntryCheck<'_> {
+        if self.allow_entry_check && !self.read_only && self.scan.is_none() && !self.is_deleting() {
+            EntryCheck::PossiblyCostlyLstat(self.access_base())
+        } else {
+            EntryCheck::Disabled
+        }
     }
 
     fn process_terminal_event<B>(
@@ -909,9 +931,9 @@ impl AppState {
             } else {
                 index
             };
-            let multi_root = self.navigation().view_root == tree.traversal.root_index
-                && self.root_paths.len() > 1;
-            let paths = if multi_root && !remove_root_node {
+            let root_list = self.navigation().view_root == tree.traversal.root_index
+                && self.root_path.is_none();
+            let paths = if root_list && !remove_root_node {
                 self.root_paths.clone()
             } else {
                 let path = tree.path_of(index);
@@ -928,7 +950,7 @@ impl AppState {
                     tree.tree().children(index).collect()
                 },
                 parent,
-                BackgroundTraversal::start(
+                BackgroundTraversal::start_with_initial_directory(
                     parent,
                     &self.walk_options,
                     paths,
@@ -936,8 +958,9 @@ impl AppState {
                         .ignore_patterns
                         .as_ref()
                         .map(|_| self.root_paths.as_slice()),
-                    !remove_root_node && !multi_root,
-                    multi_root,
+                    !remove_root_node && !root_list,
+                    root_list,
+                    self.initial_directory.as_deref(),
                 )?,
             )
         };

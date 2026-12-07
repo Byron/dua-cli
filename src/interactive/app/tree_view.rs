@@ -96,7 +96,7 @@ impl TreeView<'_> {
         &self,
         view_root: TreeIndex,
         sorting: SortMode,
-        check: EntryCheck,
+        check: EntryCheck<'_>,
     ) -> Vec<EntryDataBundle> {
         let use_full_path = self.glob_tree_root == Some(view_root);
         let scoped = self

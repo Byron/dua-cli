@@ -6,7 +6,10 @@ use crate::interactive::{
 use crossterm::event::KeyEvent;
 use dua::Config;
 use dua::traverse::TreeIndex;
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 use super::state::{
     AppState,
@@ -78,7 +81,13 @@ impl AppState {
                 self.message = Some(format!("{}{}", t.snapshot_path_unavailable, path.display()));
                 return;
             }
-            if let Err(err) = open::that(&path) {
+            let access_path = dua::path_for_access(&path, self.access_base());
+            let result = if path.is_absolute() && access_path.is_relative() {
+                open::that(Path::new(".").join(access_path))
+            } else {
+                open::that(access_path)
+            };
+            if let Err(err) = result {
                 self.message = Some(format!("{}{}: {err}", t.failed_to_open, path.display()));
             }
         }
@@ -333,7 +342,7 @@ impl AppState {
         window: &mut MainWindow,
         tree_view: &TreeView<'_>,
     ) {
-        if self.block_deletion_changes() {
+        if self.block_deletion_changes() || !self.is_deletion_target(index, tree_view) {
             return;
         }
         let Some(data) = tree_view.tree().data(index) else {
