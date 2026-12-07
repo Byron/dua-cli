@@ -442,14 +442,18 @@ fn main() -> Result<()> {
                     let byte_format = traversal.byte_format(&config);
                     let out_supports_colors = stdout.is_terminal();
                     if let Some(depth) = depth {
-                        dua::aggregate_tree_from_replay(
-                            (stdout.lock(), out_supports_colors),
+                        // Batch tree output before sending it to line-buffered stdout.
+                        let mut out = io::BufWriter::new(stdout.lock());
+                        let result = dua::aggregate_tree_from_replay(
+                            (&mut out, out_supports_colors),
                             &mut replay,
                             byte_format,
                             depth.saturating_sub(1),
                             !no_total,
                             !no_sort,
-                        )?
+                        )?;
+                        out.flush()?;
+                        result
                     } else {
                         dua::aggregate_replay(
                             (stdout.lock(), out_supports_colors),
@@ -468,8 +472,9 @@ fn main() -> Result<()> {
                             extract_paths_maybe_set_cwd(traversal.scan.input, &mut walk_options)?;
                         let stdout = io::stdout();
                         let out_supports_colors = stdout.is_terminal();
-                        dua::aggregate_tree(
-                            (stdout.lock(), out_supports_colors),
+                        let mut out = io::BufWriter::new(stdout.lock());
+                        let result = dua::aggregate_tree(
+                            (&mut out, out_supports_colors),
                             stderr_if_tty(),
                             walk_options,
                             byte_format,
@@ -477,7 +482,9 @@ fn main() -> Result<()> {
                             depth.saturating_sub(1),
                             !no_total,
                             !no_sort,
-                        )?
+                        )?;
+                        out.flush()?;
+                        result
                     } else {
                         let config = dua::Config::load()?;
                         let byte_format = traversal.byte_format(&config);
