@@ -211,7 +211,7 @@ fn it_can_sort_directory_mtimes_by_recursive_entries() {
             base_dir: None,
         },
         Vec::new(),
-        None,
+        false,
         false,
     );
     state.navigation.view_root = root;

@@ -583,6 +583,7 @@ fn aggregate_inner(
     let mut walk = walk_options.visit_from_paths(
         roots,
         false,
+        false,
         crate::walk::Order::Completion,
         move |worker_idx, root_idx, entries| {
             worker_accumulators.add_batch(

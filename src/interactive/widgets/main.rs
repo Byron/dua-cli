@@ -392,7 +392,7 @@ mod tests {
         focused: FocussedPane,
         config: &dua::Config,
     ) -> Buffer {
-        let mut state = AppState::new(crate::snapshot_walk_options(), Vec::new(), None, false);
+        let mut state = AppState::new(crate::snapshot_walk_options(), Vec::new(), false, false);
         state.language = language;
         state.received_events = true;
         state.focussed = focused;

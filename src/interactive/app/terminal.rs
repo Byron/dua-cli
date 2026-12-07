@@ -83,7 +83,7 @@ impl TerminalApp {
         byte_format: ByteFormat,
         entry_check: bool,
         input: Vec<PathBuf>,
-        root_path: Option<PathBuf>,
+        open_root: bool,
         config: Config,
         mut traversal: Traversal,
         snapshot_load_duration: Option<Duration>,
@@ -101,13 +101,8 @@ impl TerminalApp {
         let display = DisplayOptions::new(byte_format);
         let window = MainWindow::default();
 
-        // Resolve paths from the expanded directory when changing into it failed.
-        if let Some(base_dir) = &walk_options.base_dir {
-            traversal.tree.rename(traversal.root_index, base_dir)?;
-        }
-
         let read_only = snapshot_load_duration.is_some();
-        let mut state = AppState::new(walk_options, input, root_path, read_only);
+        let mut state = AppState::new(walk_options, input, open_root, read_only);
         if config.gitignore == Some(false) {
             state.gitignored_entries = None;
         }
@@ -145,9 +140,10 @@ impl TerminalApp {
         }
 
         state.navigation_mut().view_root = traversal.root_index;
+        state.open_root_if_ready(&traversal);
         let tree_view = state.tree_view(&mut traversal);
         state.entries = tree_view.sorted_entries(
-            tree_view.traversal.root_index,
+            state.navigation().view_root,
             state.sorting,
             state.entry_check(),
         );

@@ -30,7 +30,7 @@ fn marked_file_names(app: &TerminalApp, message: &str) -> BTreeSet<String> {
 }
 
 #[test]
-fn expanded_root_anchors_refresh_title_and_gitignore() -> Result<()> {
+fn single_directory_anchors_refresh_title_and_gitignore() -> Result<()> {
     for initial_name in [None, Some("existing.ignored")] {
         let fixture = TempDir::new()?;
         let repo = fixture.path().canonicalize()?;
@@ -38,25 +38,29 @@ fn expanded_root_anchors_refresh_title_and_gitignore() -> Result<()> {
         fs::write(repo.join(".gitignore"), b"*.ignored\n")?;
         let root = repo.join("expanded");
         fs::create_dir(&root)?;
-        let input_paths = initial_name
-            .into_iter()
-            .map(|name| root.join(name))
-            .collect::<Vec<_>>();
-        for path in &input_paths {
-            fs::write(path, b"existing")?;
+        let ignored = root.join("ignored-dir");
+        fs::create_dir(&ignored)?;
+        fs::write(ignored.join("contents"), b"ignored")?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&ignored, root.join("link"))?;
+        let mut expected_paths = BTreeSet::new();
+        if let Some(name) = initial_name {
+            let path = root.join(name);
+            fs::write(&path, b"existing")?;
+            expected_paths.insert(path);
         }
-        let mut expected_paths = input_paths.iter().cloned().collect::<BTreeSet<_>>();
         let mut terminal = new_test_terminal()?;
         let mut app = TerminalApp::initialize(
             &mut terminal,
             WalkOptions {
                 base_dir: Some(root.clone()),
+                ignore_dirs: dua::canonicalize_ignore_dirs(&[ignored]),
                 ..crate::snapshot_walk_options()
             },
             ByteFormat::Metric,
             true,
-            input_paths,
-            Some(root.clone()),
+            vec![root.clone()],
+            true,
             Config::default(),
             dua::traverse::Traversal::new(),
             None,
@@ -66,14 +70,22 @@ fn expanded_root_anchors_refresh_title_and_gitignore() -> Result<()> {
         assert_eq!(
             app.state.display_path(&tree),
             root,
-            "initial_name={initial_name:?}: the initial title must show the expanded root, even without entries"
+            "initial_name={initial_name:?}: the initial title shows the directory before traversal"
         );
-        app.traverse()?;
+        let snapshot_path = repo.join("scan.dua");
+        app.traverse_and_export(snapshot_path.clone(), None)?;
         app.process_events_once(&mut terminal, into_events([]))?;
         assert_eq!(
             app.state.entries.len(),
             expected_paths.len(),
-            "initial_name={initial_name:?}: the initial scan must contain only the supplied expanded input paths"
+            "initial_name={initial_name:?}: the scan opens inside the directory"
+        );
+        let snapshot = dua::snapshot::read(fs::File::open(snapshot_path)?)?;
+        assert_eq!(snapshot.roots.len(), 1);
+        assert_eq!(
+            snapshot.traversal.tree.children(snapshot.roots[0]).count(),
+            expected_paths.len(),
+            "the snapshot omits the same entries as the initial view"
         );
         assert_eq!(
             app.state
@@ -87,13 +99,25 @@ fn expanded_root_anchors_refresh_title_and_gitignore() -> Result<()> {
         let added = root.join("new.ignored");
         fs::write(&added, b"new")?;
         expected_paths.insert(added);
+        app.process_events_once(&mut terminal, into_codes("u"))?;
+        assert_eq!(app.state.entries.len(), 1);
+        assert_eq!(app.state.entries[0].name, root);
+        let root_index = app.state.entries[0].index;
+        assert_eq!(app.state.navigation.selected, Some(root_index));
+        app.process_events_once(&mut terminal, into_codes("x"))?;
+        let pane = app.window.mark.as_ref().expect("root is marked");
+        assert!(pane.marked().contains_key(&root_index));
+
         app.process_events_once(&mut terminal, into_codes("R"))?;
+        assert_eq!(app.state.entries.len(), 1);
+        assert_eq!(app.state.entries[0].name, root);
+        app.process_events_once(&mut terminal, into_codes("oR"))?;
 
         let tree = app.state.tree_view(&mut app.traversal);
         assert_eq!(
             app.state.display_path(&tree),
             root,
-            "initial_name={initial_name:?}: refresh must keep the title anchored to the expanded root"
+            "initial_name={initial_name:?}: refresh keeps the title anchored to the directory"
         );
         assert_eq!(
             app.state
@@ -102,7 +126,7 @@ fn expanded_root_anchors_refresh_title_and_gitignore() -> Result<()> {
                 .map(|entry| tree.path_of(entry.index))
                 .collect::<BTreeSet<_>>(),
             expected_paths,
-            "initial_name={initial_name:?}: refresh must rescan the expanded root, preserving existing entries and discovering the new file"
+            "initial_name={initial_name:?}: refresh preserves existing entries and discovers the new file"
         );
         assert_eq!(
             app.state
@@ -113,6 +137,98 @@ fn expanded_root_anchors_refresh_title_and_gitignore() -> Result<()> {
             "initial_name={initial_name:?}: gitignore detection must remain enabled and match all refreshed entries using the parent repository's .gitignore"
         );
     }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn interactive_scan_keeps_long_descendants() -> Result<()> {
+    const SNAPSHOT_ENV: &str = "DUA_TEST_LONG_PATH_SNAPSHOT";
+    const TEST: &str =
+        "interactive::app::tests::journeys_with_writes::interactive_scan_keeps_long_descendants";
+
+    if let Some(snapshot) = std::env::var_os(SNAPSHOT_ENV) {
+        let snapshot = std::path::PathBuf::from(snapshot);
+        let mut options = crate::snapshot_walk_options();
+        options.ignore_patterns =
+            dua::IgnorePatterns::from_files(&[snapshot.with_extension("ignore")])?;
+        let (inputs, open_root) = crate::interactive_input_paths(Vec::new(), &mut options)?;
+        let mut terminal = new_test_terminal()?;
+        let mut app = TerminalApp::initialize(
+            &mut terminal,
+            options,
+            ByteFormat::Bytes,
+            true,
+            inputs,
+            open_root,
+            Config::default(),
+            dua::traverse::Traversal::new(),
+            None,
+        )?;
+        app.traverse_and_export(snapshot.clone(), None)?;
+        assert_eq!(
+            app.process_events_once(&mut terminal, into_events([]))?
+                .num_errors,
+            0
+        );
+        assert_eq!(app.state.entries.len(), 1);
+        assert!(app.state.entries[0].exists && app.state.entries[0].is_dir);
+        let snapshot = dua::snapshot::read(fs::File::open(snapshot)?)?;
+        assert_eq!(snapshot.roots.len(), 1);
+        assert_eq!(
+            snapshot.traversal.tree.path_of(snapshot.roots[0]),
+            std::env::current_dir()?
+        );
+
+        assert_eq!(
+            app.process_events_once(&mut terminal, into_codes("oR"))?
+                .num_errors,
+            0
+        );
+        assert_eq!(app.state.entries.len(), 1);
+        assert_eq!(app.state.entries[0].name.as_os_str(), "payload");
+        assert!(app.state.entries[0].exists);
+
+        app.process_events_once(&mut terminal, into_codes("x"))?;
+        let tree = app.state.tree_view(&mut app.traversal);
+        app.state.start_deletion(
+            &app.window,
+            &tree,
+            app.display,
+            crate::interactive::widgets::MarkMode::Delete,
+        )?;
+        app.process_events_once(&mut terminal, into_events([]))?;
+        assert!(app.state.entries.is_empty());
+        return Ok(());
+    }
+
+    let fixture = TempDir::new()?;
+    let fixture_path = fixture.path().canonicalize()?;
+    let source = fixture_path.join("source");
+    let child = source.join("d".repeat(150));
+    fs::create_dir_all(&child)?;
+    fs::write(child.join("payload"), b"keep")?;
+    fs::write(source.join("hidden"), b"omit")?;
+    let mut parent = fixture_path.clone();
+    while parent.as_os_str().len() < 880 {
+        parent.push("p".repeat((879 - parent.as_os_str().len()).clamp(1, 140)));
+        fs::create_dir(&parent)?;
+    }
+    let directory = parent.join("start");
+    fs::rename(source, &directory)?;
+    let snapshot = fixture_path.join("long.dua");
+    fs::write(snapshot.with_extension("ignore"), b"/hidden\n")?;
+    let child_result = std::process::Command::new(std::env::current_exe()?)
+        .args(["--exact", TEST, "--nocapture"])
+        .current_dir(directory)
+        .env(SNAPSHOT_ENV, &snapshot)
+        .output()?;
+    assert!(
+        child_result.status.success() && snapshot.is_file(),
+        "{}\n{}",
+        String::from_utf8_lossy(&child_result.stdout),
+        String::from_utf8_lossy(&child_result.stderr)
+    );
     Ok(())
 }
 
@@ -341,7 +457,7 @@ $precious.tmp
         ByteFormat::Metric,
         true,
         vec![root.to_owned()],
-        None,
+        false,
         Config::default(),
         dua::traverse::Traversal::new(),
         None,
@@ -484,7 +600,7 @@ fn cleanup_candidates_are_marked_with_one_key_after_entering_project_dir() -> Re
         ByteFormat::Metric,
         true,
         vec![root.to_owned()],
-        None,
+        false,
         Config::default(),
         dua::traverse::Traversal::new(),
         None,

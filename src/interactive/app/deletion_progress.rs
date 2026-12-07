@@ -32,12 +32,20 @@ struct Target {
     index: Option<TreeIndex>,
 }
 
+impl Target {
+    fn access_path(&self, cwd: Option<&Path>) -> &Path {
+        // Removing the working directory requires a path naming its parent entry.
+        dua::path_for_access(&self.path, cwd.filter(|&cwd| self.path != cwd))
+    }
+}
+
 pub(super) struct FilesystemDeletion {
     pub task: DeletionTask,
     pub tick: Receiver<Instant>,
     pub input_closed: bool,
     pub pending: Vec<DeletionEvent>,
     targets: Vec<Target>,
+    cwd: Option<PathBuf>,
     children: HashMap<TreeIndex, HashMap<OsString, TreeIndex>>,
     format: ByteFormat,
     bytes_removed: u128,
@@ -68,7 +76,11 @@ impl FilesystemDeletion {
     fn lookup(&mut self, target: usize, path: &Path, tree: &TreeView<'_>) -> Option<TreeIndex> {
         let target = self.targets.get(target)?;
         let mut index = target.index?;
-        for name in path.strip_prefix(&target.path).ok()?.components() {
+        for name in path
+            .strip_prefix(target.access_path(self.cwd.as_deref()))
+            .ok()?
+            .components()
+        {
             let children = self.children.entry(index).or_insert_with(|| {
                 tree.tree()
                     .children(index)
@@ -87,6 +99,18 @@ impl FilesystemDeletion {
 }
 
 impl AppState {
+    pub(super) fn is_deletion_target(&self, index: TreeIndex, tree: &TreeView<'_>) -> bool {
+        let root = tree.traversal.root_index;
+        let is_implicit_root = self.implicit_starting_directory
+            && self.root_path.is_none()
+            && tree.fs_parent_of(index) == Some(root)
+            && self
+                .initial_directory
+                .as_deref()
+                .is_some_and(|path| tree.tree().name(index).as_deref() == Some(path));
+        index != root && !is_implicit_root
+    }
+
     pub fn is_deleting(&self) -> bool {
         self.deletion.is_some() || self.queued_deletion.is_some()
     }
@@ -136,10 +160,10 @@ impl AppState {
         let mut targets: Vec<_> = pane
             .marked()
             .keys()
+            .filter(|&&index| self.is_deletion_target(index, tree))
             .filter_map(|&index| {
                 let data = tree.tree().data(index)?;
-                (index != tree.traversal.root_index)
-                    .then(|| (tree.path_of(index), index, data.is_dir))
+                Some((tree.path_of(index), index, data.is_dir))
             })
             .collect();
         targets.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -162,8 +186,12 @@ impl AppState {
         if roots.is_empty() {
             return Ok(());
         }
+        let cwd = self.access_base().map(Path::to_path_buf);
         let task = DeletionTask::start(
-            roots.iter().map(|target| target.path.clone()).collect(),
+            roots
+                .iter()
+                .map(|target| target.access_path(cwd.as_deref()).to_owned())
+                .collect(),
             self.walk_options.threads,
             mode,
         )?;
@@ -173,6 +201,7 @@ impl AppState {
             input_closed: false,
             pending: Vec::new(),
             targets: roots,
+            cwd,
             children: HashMap::new(),
             format: display.byte_format,
             bytes_removed: 0,
@@ -438,6 +467,7 @@ impl FilesystemDeletion {
                     index: Some(index),
                 })
                 .collect(),
+            cwd: None,
             children: HashMap::new(),
             format: ByteFormat::Metric,
             bytes_removed: 0,

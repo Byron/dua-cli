@@ -244,6 +244,9 @@ impl<'a, R: Read> Cursor<'a, R> {
 
 /// Compare two verified traversal snapshots without materializing either tree.
 ///
+/// Roots match by stored position and path. Adding, removing, or reordering roots can
+/// make unchanged entries appear as additions and removals.
+///
 /// If `directories_only` is true, report aggregate directory changes instead of file changes.
 /// `prefix` limits output to that stored path and its descendants.
 /// `max_depth` limits the displayed depth below the selected roots while still reading all entries;

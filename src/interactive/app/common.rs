@@ -1,6 +1,9 @@
 use dua::traverse::{Tree, TreeIndex};
 use std::time::SystemTime;
-use std::{cmp::Ordering, path::PathBuf};
+use std::{
+    cmp::Ordering,
+    path::{Path, PathBuf},
+};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -113,19 +116,9 @@ pub struct EntryDataBundle {
     pub exists: bool,
 }
 
-pub enum EntryCheck {
-    PossiblyCostlyLstat,
+pub enum EntryCheck<'a> {
+    PossiblyCostlyLstat(Option<&'a Path>),
     Disabled,
-}
-
-impl EntryCheck {
-    pub fn new(is_scanning: bool, allow_entry_check: bool) -> Self {
-        if allow_entry_check && !is_scanning {
-            EntryCheck::PossiblyCostlyLstat
-        } else {
-            EntryCheck::Disabled
-        }
-    }
 }
 
 /// Full-path views skip per-entry metadata queries to keep large glob views responsive.
@@ -134,7 +127,7 @@ pub fn sorted_entries(
     indices: impl IntoIterator<Item = TreeIndex>,
     sorting: SortMode,
     use_full_path: bool,
-    check: EntryCheck,
+    check: EntryCheck<'_>,
 ) -> Vec<EntryDataBundle> {
     use SortMode::{
         CountAscending, CountDescending, MTimeAscending, MTimeDescending, NameAscending,
@@ -160,15 +153,14 @@ pub fn sorted_entries(
         .filter_map(|idx| {
             tree.entry(idx).map(|entry| {
                 let data = entry.data;
-                let (path, exists, is_dir) = {
-                    let path = tree.path_of(idx);
-                    if matches!(check, EntryCheck::Disabled) || use_full_path {
-                        (path, true, data.is_dir)
-                    } else {
-                        let meta = path.symlink_metadata();
-                        let exists = meta.is_ok();
-                        (path, exists, meta.is_ok_and(|m| m.is_dir()))
-                    }
+                let path = tree.path_of(idx);
+                let (exists, is_dir) = if let EntryCheck::PossiblyCostlyLstat(cwd) = check
+                    && !use_full_path
+                {
+                    let meta = dua::path_for_access(&path, cwd).symlink_metadata();
+                    (meta.is_ok(), meta.is_ok_and(|m| m.is_dir()))
+                } else {
+                    (true, data.is_dir)
                 };
                 EntryDataBundle {
                     index: idx,

@@ -1258,6 +1258,28 @@ impl BackgroundTraversal {
         skip_root: bool,
         use_root_path: bool,
     ) -> anyhow::Result<BackgroundTraversal> {
+        Self::start_with_initial_directory(
+            root_idx,
+            walk_options,
+            input,
+            pattern_roots,
+            skip_root,
+            use_root_path,
+            None,
+        )
+    }
+
+    /// Start an interactive walk, using relative paths when already inside `initial_directory`.
+    /// A scan of that directory alone filters its immediate children like the initial listing.
+    pub fn start_with_initial_directory(
+        root_idx: TreeIndex,
+        walk_options: &WalkOptions,
+        input: Vec<PathBuf>,
+        pattern_roots: Option<&[PathBuf]>,
+        skip_root: bool,
+        use_root_path: bool,
+        initial_directory: Option<&Path>,
+    ) -> anyhow::Result<BackgroundTraversal> {
         Self::start_inner(
             root_idx,
             walk_options,
@@ -1266,6 +1288,7 @@ impl BackgroundTraversal {
             skip_root,
             use_root_path,
             HashMap::new(),
+            initial_directory,
         )
     }
 
@@ -1302,9 +1325,14 @@ impl BackgroundTraversal {
                 .into_iter()
                 .map(|(path, index, needs_metadata)| (path, (index, needs_metadata)))
                 .collect(),
+            None,
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "walk policy is explicit at each entry point"
+    )]
     fn start_inner(
         root_idx: TreeIndex,
         walk_options: &WalkOptions,
@@ -1313,8 +1341,14 @@ impl BackgroundTraversal {
         skip_root: bool,
         use_root_path: bool,
         preexisting_nodes: HashMap<PathBuf, (TreeIndex, bool)>,
+        initial_directory: Option<&Path>,
     ) -> anyhow::Result<BackgroundTraversal> {
         let num_roots = input.len();
+        let filter_root_children =
+            matches!(input.as_slice(), [root] if initial_directory == Some(root.as_path()));
+        let access_base = initial_directory
+            .filter(|directory| std::env::current_dir().is_ok_and(|cwd| cwd == *directory))
+            .map(Path::to_path_buf);
         let (entry_tx, entry_rx) = crossbeam::channel::bounded(4);
         let pattern_roots = pattern_roots.map(<[PathBuf]>::to_owned);
         std::thread::Builder::new()
@@ -1330,10 +1364,11 @@ impl BackgroundTraversal {
                     );
                     for (root_idx, root_path) in input.into_iter().enumerate() {
                         log::info!("Walking {}", root_path.display());
+                        let path = crate::path_for_access(&root_path, access_base.as_deref());
                         let device_id = if walk_options.cross_filesystems {
                             0
                         } else {
-                            let Ok(device_id) = crossdev::init(&root_path) else {
+                            let Ok(device_id) = crossdev::init(path) else {
                                 if entry_tx
                                     .send(TraversalEvent::RootError(Arc::new(root_path), root_idx))
                                     .is_err()
@@ -1355,7 +1390,7 @@ impl BackgroundTraversal {
                         walk_roots.push(WalkRoot {
                             index: walk_roots.len(),
                             pattern_root,
-                            path: root_path.clone(),
+                            path: path.to_owned(),
                             #[cfg(any(windows, target_os = "macos"))]
                             entry: None,
                             device_id,
@@ -1382,6 +1417,7 @@ impl BackgroundTraversal {
                     let mut walk = walk_options.visit_from_paths(
                         walk_roots,
                         skip_root,
+                        filter_root_children,
                         crate::walk::Order::ParentFirst,
                         {
                             let send_batch = Arc::clone(&send_batch);

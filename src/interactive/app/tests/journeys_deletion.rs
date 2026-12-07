@@ -9,6 +9,7 @@ use tui::{Terminal, backend::TestBackend};
 
 use super::utils::{
     index_by_name, initialized_app_and_terminal_from_paths, into_codes, into_events,
+    new_test_terminal,
 };
 use crate::interactive::app::{
     deletion::DeletionEvent, deletion_progress::FilesystemDeletion, state::FocussedPane,
@@ -67,6 +68,65 @@ fn step(
 
 fn key(app: &mut TerminalApp, terminal: &mut Terminal<TestBackend>, key: KeyEvent) -> Result<()> {
     assert!(step(app, terminal, &into_events([Event::Key(key)]))?.is_none());
+    Ok(())
+}
+
+#[test]
+fn implicit_starting_directory_can_only_be_marked_after_scanning_its_parent() -> Result<()> {
+    let fixture = TempDir::new()?;
+    let root = fixture.path().canonicalize()?.join("start");
+    fs::create_dir(&root)?;
+    fs::write(root.join("entry"), b"keep")?;
+
+    let mut terminal = new_test_terminal()?;
+    let mut app = TerminalApp::initialize(
+        &mut terminal,
+        crate::snapshot_walk_options(),
+        dua::ByteFormat::Bytes,
+        true,
+        vec![root.clone()],
+        true,
+        dua::Config::default(),
+        dua::traverse::Traversal::new(),
+        None,
+    )?;
+    app.state.implicit_starting_directory = true;
+    app.traverse()?;
+    app.process_events_once(&mut terminal, into_codes("u"))?;
+    assert_eq!(app.state.entries[0].name, root);
+    for action in ["x", " ", "a"] {
+        app.process_events_once(&mut terminal, into_codes(action))?;
+        assert!(app.window.mark.is_none(), "{action:?} marked the root");
+    }
+    let index = app.state.entries[0].index;
+    let tree = app.state.tree_view(&mut app.traversal);
+    app.window.mark =
+        crate::interactive::widgets::MarkPane::default().toggle_index(index, &tree, true, false);
+    app.state.start_deletion(
+        &app.window,
+        &tree,
+        app.display,
+        crate::interactive::widgets::MarkMode::Delete,
+    )?;
+    assert!(
+        !app.state.is_deleting(),
+        "a preexisting mark bypassed the guard"
+    );
+    app.window.mark = None;
+
+    app.process_events_once(&mut terminal, into_codes("o"))?;
+    assert_eq!(app.state.entries[0].name, std::path::Path::new("entry"));
+    app.process_events_once(&mut terminal, into_codes("uU"))?;
+    app.process_events_once(&mut terminal, into_codes("x"))?;
+    assert_eq!(
+        app.window
+            .mark
+            .take()
+            .unwrap()
+            .into_paths()
+            .collect::<Vec<_>>(),
+        vec![root]
+    );
     Ok(())
 }
 

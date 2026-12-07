@@ -1,5 +1,5 @@
 use std::collections::{BTreeSet, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use dua::WalkOptions;
 use dua::traverse::{BackgroundTraversal, TraversalStats};
@@ -76,6 +76,12 @@ pub struct AppState {
     pub walk_options: WalkOptions,
     /// The paths used in the initial traversal, at least 1.
     pub root_paths: Vec<PathBuf>,
+    /// Enter the sole directory root once it is available.
+    pub(super) open_root: bool,
+    /// The directory whose children are filtered as the initial top-level listing.
+    pub(super) initial_directory: Option<PathBuf>,
+    /// The starting directory was inferred from a scan with no path arguments.
+    pub implicit_starting_directory: bool,
     /// Clean discovery hub and the currently open candidate scope.
     pub clean_hub: Option<CleanHub>,
     /// Filesystem directory completely represented by the traversal root, if one exists.
@@ -94,12 +100,22 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub(super) fn access_base(&self) -> Option<&Path> {
+        self.initial_directory
+            .as_deref()
+            .filter(|directory| std::env::current_dir().is_ok_and(|cwd| cwd == *directory))
+    }
+
     pub fn new(
         walk_options: WalkOptions,
         input: Vec<PathBuf>,
-        root_path: Option<PathBuf>,
+        open_root: bool,
         read_only: bool,
     ) -> Self {
+        let initial_directory = match input.as_slice() {
+            [path] if open_root && !read_only => Some(path.clone()),
+            _ => None,
+        };
         AppState {
             language: Language::from_env(),
             navigation: Navigation::default(),
@@ -119,8 +135,11 @@ impl AppState {
             stats: TraversalStats::default(),
             walk_options,
             root_paths: input,
+            open_root,
+            initial_directory,
+            implicit_starting_directory: false,
             clean_hub: None,
-            root_path,
+            root_path: None,
             allow_entry_check: !read_only,
             read_only,
             pending_exit: false,
