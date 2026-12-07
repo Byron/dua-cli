@@ -4,6 +4,7 @@ version = "7.0.0"
 authors.workspace = true
 edition.workspace = true
 repository.workspace = true
+readme = "README.md"
 description = "Fast parallel filesystem traversal iterators"
 license.workspace = true
 rust-version = "1.88"
