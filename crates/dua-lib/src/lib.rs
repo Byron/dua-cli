@@ -57,9 +57,10 @@ use crossbeam::{
 };
 use std::{
     collections::HashSet,
+    ffi::OsString,
     fs, io,
     num::NonZeroU32,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering},
@@ -68,9 +69,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-
-#[cfg(any(not(any(windows, target_os = "macos")), test))]
-use std::ffi::OsString;
 
 #[cfg(not(any(windows, target_os = "macos")))]
 pub use std::fs::{FileType, Metadata};
@@ -1075,6 +1073,15 @@ impl PoolShared {
     }
 }
 
+fn split_entry_path(path: &Path) -> (OsString, Arc<Path>) {
+    let mut components = path.components();
+    match components.next_back() {
+        Some(Component::Normal(name)) => (name.to_owned(), Arc::from(components.as_path())),
+        // Keep the whole path together when it cannot be split at a file name.
+        _ => (path.as_os_str().to_owned(), Arc::from(Path::new(""))),
+    }
+}
+
 #[cfg(not(any(windows, target_os = "macos")))]
 impl Entry {
     /// Return the full path to this entry.
@@ -1086,12 +1093,13 @@ impl Entry {
     /// Create an entry from a filesystem path.
     pub fn from_path(path: &Path, options: Options) -> Result<Self, Error> {
         let metadata = fs::symlink_metadata(path).map_err(|err| Error::at_path(err, path))?;
+        let (file_name, parent_path) = split_entry_path(path);
         Ok(Self {
             depth: 0,
-            file_name: path.file_name().unwrap_or(path.as_os_str()).to_owned(),
+            file_name,
             file_type: metadata.file_type(),
             metadata: (!options.skip_metadata).then_some(Ok(metadata)),
-            parent_path: Arc::from(path.parent().unwrap_or(Path::new(""))),
+            parent_path,
             directory_id: None,
             parent_directory_id: None,
         })

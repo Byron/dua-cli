@@ -63,12 +63,13 @@ impl Entry {
                 };
             Ok(Metadata::from_std(&metadata, data_fork))
         });
+        let (file_name, parent_path) = crate::split_entry_path(path);
         Ok(Self {
             depth: 0,
-            file_name: path.file_name().unwrap_or(path.as_os_str()).to_owned(),
+            file_name,
             file_type,
             metadata,
-            parent_path: Arc::from(path.parent().unwrap_or(Path::new(""))),
+            parent_path,
             directory_id: None,
             parent_directory_id: None,
         })

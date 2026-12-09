@@ -7,6 +7,29 @@ fn collect_events(mut walk: MultiWalk) -> Vec<(usize, RootEvent)> {
 }
 
 #[test]
+fn walk_preserves_relative_root_ending_in_parent_component() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    fs::create_dir(dir.path().join("sub")).unwrap();
+    fs::write(dir.path().join("child"), b"data").unwrap();
+    let root = PathBuf::from(dir.path().file_name().unwrap())
+        .join("sub")
+        .join("..");
+
+    for options in [
+        dua_core::Options::default(),
+        dua_core::Options::default().skip_metadata(),
+    ] {
+        let mut paths = walk(&root, 1, Order::ParentFirst, options, |_| true)
+            .map(|entry| entry.unwrap().path());
+        assert_eq!(paths.next().unwrap(), root);
+        assert_eq!(
+            paths.collect::<BTreeSet<_>>(),
+            [root.join("child"), root.join("sub")].into()
+        );
+    }
+}
+
+#[test]
 fn traversal_errors_retain_the_failing_path() {
     let dir = tempfile::tempdir().unwrap();
     for order in [Order::Completion, Order::ParentFirst] {
