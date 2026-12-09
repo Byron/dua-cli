@@ -265,12 +265,13 @@ dua clean ~/dev
 dua clean --depth 3 ~/dev ~/Downloads
 ```
 
-Candidates include `node_modules` beside a `package.json`, Python caches and virtual environments,
-Cargo project `target` directories, and Zig's `.zig-cache`, `zig-cache`, and `zig-out`. A Node
-installation's own `lib/node_modules`, which holds `npm` and global packages, is not a candidate,
-and neither is a `node_modules` inside another one, such as the dependencies `npm` bundles. In Git repositories, candidates
-must be ignored and contain no tracked files. Directories containing a `.git` entry (regardless
-of case) and paths excluded by traversal options are skipped.
+Candidates include `node_modules` alongside `package.json` or `pnpm-workspace.yaml`, Python caches
+and virtual environments, Cargo project `target` directories, and Zig's `.zig-cache`, `zig-cache`,
+and `zig-out`.
+Discovery skips the contents of `node_modules`, including the global packages in a Node
+installation's `lib/node_modules`. In Git repositories, candidates must be ignored and contain
+no tracked files. Directories containing a `.git` entry (regardless of case) and paths excluded
+by traversal options are skipped.
 
 The hub groups sibling candidates and deeper candidates under their shared parent. Open a group
 to browse, sort, or search within it; go back to return to the hub. Use the usual marking and
