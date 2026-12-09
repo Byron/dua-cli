@@ -59,13 +59,17 @@ impl Entry {
             FILE_READ_ATTRIBUTES | SYNCHRONIZE,
             FILE_FLAG_OPEN_REPARSE_POINT,
         )?;
+        let (file_name, parent_path) = match path.file_name() {
+            Some(file_name) => (file_name.to_owned(), path.parent().unwrap_or(Path::new(""))),
+            None => (path.as_os_str().to_owned(), Path::new("")),
+        };
         if options.skip_metadata {
             return Ok(Self {
                 depth: 0,
-                file_name: path.file_name().unwrap_or(path.as_os_str()).to_owned(),
+                file_name,
                 file_type: handle.file_type()?,
                 metadata: None,
-                parent_path: Arc::from(path.parent().unwrap_or(Path::new(""))),
+                parent_path: Arc::from(parent_path),
                 directory_id: None,
                 parent_directory_id: None,
             });
@@ -108,10 +112,10 @@ impl Entry {
         };
         Ok(Self {
             depth: 0,
-            file_name: path.file_name().unwrap_or(path.as_os_str()).to_owned(),
+            file_name,
             file_type,
             metadata: Some(Ok(metadata)),
-            parent_path: Arc::from(path.parent().unwrap_or(Path::new(""))),
+            parent_path: Arc::from(parent_path),
             directory_id: None,
             parent_directory_id: None,
         })

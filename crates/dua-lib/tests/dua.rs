@@ -7,6 +7,32 @@ fn collect_events(mut walk: MultiWalk) -> Vec<(usize, RootEvent)> {
 }
 
 #[test]
+fn walk_keeps_a_relative_root_that_ends_in_a_parent_component() {
+    let dir = PathBuf::from(format!("dua-dotdot-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("sub")).unwrap();
+    fs::write(dir.join("a.txt"), b"a").unwrap();
+
+    // An absolute root hides the bug: `Path::join` replaces the base when the
+    // joined path is absolute.
+    let root = dir.join("sub").join("..");
+    let paths = walk(
+        &root,
+        2,
+        Order::ParentFirst,
+        dua_core::Options::default(),
+        |_| true,
+    )
+    .map(|entry| entry.unwrap().path())
+    .collect::<Vec<_>>();
+
+    fs::remove_dir_all(&dir).unwrap();
+
+    assert_eq!(paths[0], root);
+    assert!(paths.contains(&root.join("a.txt")));
+}
+
+#[test]
 fn traversal_errors_retain_the_failing_path() {
     let dir = tempfile::tempdir().unwrap();
     for order in [Order::Completion, Order::ParentFirst] {

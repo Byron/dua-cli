@@ -1086,12 +1086,16 @@ impl Entry {
     /// Create an entry from a filesystem path.
     pub fn from_path(path: &Path, options: Options) -> Result<Self, Error> {
         let metadata = fs::symlink_metadata(path).map_err(|err| Error::at_path(err, path))?;
+        let (file_name, parent_path) = match path.file_name() {
+            Some(file_name) => (file_name.to_owned(), path.parent().unwrap_or(Path::new(""))),
+            None => (path.as_os_str().to_owned(), Path::new("")),
+        };
         Ok(Self {
             depth: 0,
-            file_name: path.file_name().unwrap_or(path.as_os_str()).to_owned(),
+            file_name,
             file_type: metadata.file_type(),
             metadata: (!options.skip_metadata).then_some(Ok(metadata)),
-            parent_path: Arc::from(path.parent().unwrap_or(Path::new(""))),
+            parent_path: Arc::from(parent_path),
             directory_id: None,
             parent_directory_id: None,
         })
