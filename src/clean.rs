@@ -497,10 +497,13 @@ mod tests {
         let project = node_project(&root, "work/web");
 
         assert_eq!(scan(vec![root], options(), None).0, vec![project]);
-        assert!(scan(vec![installation], options(), None).0.is_empty());
+        assert_eq!(
+            scan(vec![installation], options(), None).0,
+            Vec::<PathBuf>::new()
+        );
         for path in [bundled, zig_out, case_variant] {
             let (paths, entries, errors) = scan(vec![path], options(), None);
-            assert!(paths.is_empty());
+            assert_eq!(paths, Vec::<PathBuf>::new());
             assert_eq!(entries, 1, "only the explicit input should be inspected");
             assert_eq!(errors, 0);
         }
