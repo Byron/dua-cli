@@ -417,6 +417,7 @@ fn clean_publishes_sized_candidates_and_refreshes_the_original_scope() -> Result
     let root = fixture.path().canonicalize()?;
     let candidate = root.join("project/node_modules");
     fs::create_dir_all(candidate.join("__pycache__"))?;
+    fs::write(candidate.parent().unwrap().join("package.json"), "{}")?;
     fs::write(candidate.join("data"), b"payload")?;
     fs::write(root.join("source"), b"keep")?;
     let expected_size = u128::from(candidate.metadata()?.len())
@@ -504,6 +505,7 @@ fn clean_refresh_handles_empty_results_depth_zero_and_rejected_candidates() -> R
 
     let candidate = root.join("node_modules");
     fs::create_dir(&candidate)?;
+    fs::write(candidate.parent().unwrap().join("package.json"), "{}")?;
     fs::write(candidate.join("data"), b"cache")?;
     app.process_events_once(&mut terminal, into_codes("R"))?;
     assert_eq!(hub(&app).rows.len(), 1);
@@ -541,6 +543,7 @@ fn clean_refresh_revalidates_the_owner_from_inside_a_candidate() -> Result<()> {
             let root = fixture.path().canonicalize()?;
             let candidate = root.join("project/node_modules");
             fs::create_dir_all(candidate.join("nested"))?;
+            fs::write(candidate.parent().unwrap().join("package.json"), "{}")?;
             fs::write(candidate.join("nested/cache"), b"cache")?;
             let (mut terminal, mut app) = untraversed_app_and_terminal_with_closure(
                 std::slice::from_ref(&root),
@@ -587,6 +590,7 @@ fn clean_selected_refresh_preserves_ignore_pattern_roots() -> Result<()> {
     let root = fixture.path().canonicalize()?;
     let candidate = root.join("project/node_modules");
     fs::create_dir_all(&candidate)?;
+    fs::write(candidate.parent().unwrap().join("package.json"), "{}")?;
     fs::write(candidate.join("kept"), b"cache")?;
     let ignore = root.join("ignore");
     fs::write(&ignore, b"/project/node_modules/excluded\n")?;
@@ -616,6 +620,7 @@ fn clean_refresh_preserves_discovery_roots_with_overlapping_inputs() -> Result<(
         let root = fixture.path().canonicalize()?;
         let candidate = root.join(artifact);
         fs::create_dir_all(&candidate)?;
+        fs::write(candidate.parent().unwrap().join("package.json"), "{}")?;
         fs::write(candidate.join("kept"), b"cache")?;
         let ignore = root.join("ignore");
         fs::write(&ignore, pattern)?;

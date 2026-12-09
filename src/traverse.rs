@@ -2564,6 +2564,7 @@ mod tests {
                 .path()
                 .join(format!("project-{index}/node_modules"));
             std::fs::create_dir_all(candidate.join("child")).unwrap();
+            std::fs::write(candidate.parent().unwrap().join("package.json"), "{}").unwrap();
             std::fs::write(candidate.join("child/payload"), b"content").unwrap();
             if index % 10 == 0 {
                 std::fs::create_dir(candidate.join("child/.git")).unwrap();
@@ -2612,6 +2613,9 @@ mod tests {
         let bad = directory.path().join("bad/node_modules");
         std::fs::create_dir_all(&good).unwrap();
         std::fs::create_dir_all(bad.join("nested/.git")).unwrap();
+        for candidate in [&good, &bad] {
+            std::fs::write(candidate.parent().unwrap().join("package.json"), "{}").unwrap();
+        }
         std::fs::write(good.join("payload"), b"content").unwrap();
         std::fs::write(bad.join("payload"), b"private").unwrap();
         let mut traversal = Traversal::new();
@@ -2675,6 +2679,7 @@ mod tests {
             ["bad", "first", "second"].map(|name| directory.path().join(name).join("node_modules"));
         for path in &paths {
             std::fs::create_dir_all(path).unwrap();
+            std::fs::write(path.parent().unwrap().join("package.json"), "{}").unwrap();
         }
         std::fs::create_dir_all(paths[0].join("nested/.git")).unwrap();
         let original = paths[0].join("payload");
@@ -2723,6 +2728,7 @@ mod tests {
             let search = directory.path().join("scan");
             let nested = search.join("node_modules/nested");
             std::fs::create_dir_all(&nested).unwrap();
+            std::fs::write(search.join("package.json"), "{}").unwrap();
             std::fs::write(
                 nested.join(marker),
                 format!("gitdir: {}\n", repo.path().display()),
@@ -2777,6 +2783,9 @@ mod tests {
         let good = directory.path().join("b/node_modules");
         std::fs::create_dir_all(bad.join("nested/repo/.git")).unwrap();
         std::fs::create_dir_all(&good).unwrap();
+        for candidate in [&good, &bad] {
+            std::fs::write(candidate.parent().unwrap().join("package.json"), "{}").unwrap();
+        }
         std::fs::write(bad.join("payload"), b"content").unwrap();
         std::fs::hard_link(bad.join("payload"), good.join("payload")).unwrap();
         let mut traversal = Traversal::new();
@@ -2816,6 +2825,7 @@ mod tests {
         let candidate = directory.path().join("node_modules");
         let protected = candidate.join("precious");
         std::fs::create_dir_all(&protected).unwrap();
+        std::fs::write(directory.path().join("package.json"), "{}").unwrap();
         std::fs::write(protected.join("file"), b"keep").unwrap();
         let mut options = clean_walk_options();
         options
