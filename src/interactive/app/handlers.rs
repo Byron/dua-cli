@@ -503,7 +503,8 @@ impl AppState {
             }
         } else {
             if self.cleanup_candidates.is_some() {
-                self.cleanup_candidates = Some(super::cleanup::cleanup_candidates(&self.entries));
+                self.cleanup_candidates =
+                    Some(super::cleanup::cleanup_candidates(&self.entries, tree_view));
             }
             if self.is_deleting() {
                 // Progress and navigation must not reread a potentially large Git index.

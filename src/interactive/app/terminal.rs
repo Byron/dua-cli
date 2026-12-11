@@ -150,7 +150,7 @@ impl TerminalApp {
         state.navigation_mut().selected = state.entries.first().map(|b| b.index);
 
         if let Some(candidates) = state.cleanup_candidates.as_mut() {
-            *candidates = super::cleanup::cleanup_candidates(&state.entries);
+            *candidates = super::cleanup::cleanup_candidates(&state.entries, &tree_view);
         }
         state.reset_message();
 
