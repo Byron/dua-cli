@@ -406,6 +406,7 @@ fn basic_user_journey_with_deletion() -> Result<()> {
 fn gitignored_entries_are_marked_with_dedicated_key() -> Result<()> {
     let fixture = TempDir::new()?;
     let root = fixture.path();
+    fs::write(root.join("Cargo.toml"), [])?;
     fs::create_dir_all(root.join(".git/objects"))?;
     fs::create_dir_all(root.join(".git/refs/heads"))?;
     fs::write(root.join(".git/HEAD"), b"ref: refs/heads/main\n")?;
@@ -573,6 +574,8 @@ $precious.tmp
 fn cleanup_candidates_are_marked_with_one_key_after_entering_project_dir() -> Result<()> {
     let fixture = TempDir::new()?;
     let root = fixture.path();
+    fs::write(root.join("Cargo.toml"), [])?;
+    fs::write(root.join("package.json"), [])?;
     fs::create_dir_all(root.join("target/debug"))?;
     fs::write(root.join("target/debug/app"), [])?;
     fs::create_dir_all(root.join("node_modules/package"))?;
@@ -683,6 +686,61 @@ fn cleanup_candidates_are_marked_with_one_key_after_entering_project_dir() -> Re
             "node_modules".to_string(),
             "target".to_string(),
         ])
+    );
+    Ok(())
+}
+
+#[test]
+#[cfg(not(target_os = "windows"))]
+fn cleanup_marking_skips_directories_without_project_markers() -> Result<()> {
+    let fixture = TempDir::new()?;
+    let root = fixture.path();
+    fs::create_dir_all(root.join("target/debug"))?;
+    fs::write(root.join("target/debug/app"), [])?;
+    fs::create_dir_all(root.join("node_modules/package"))?;
+    fs::write(root.join("node_modules/package/index.js"), [])?;
+    fs::create_dir_all(root.join("__pycache__"))?;
+    fs::write(root.join("__pycache__/module.pyc"), [])?;
+    fs::create_dir_all(root.join("build"))?;
+    fs::write(root.join("build/release-artifact"), [])?;
+
+    fs::create_dir(root.join(".venv"))?;
+    fs::create_dir(root.join("Cargo.toml"))?; // A directory is not a manifest.
+
+    let mut terminal = new_test_terminal()?;
+    let walk_options = WalkOptions {
+        threads: 1,
+        apparent_size: true,
+        count_hard_links: false,
+        cross_filesystems: false,
+        ignore_dirs: BTreeSet::default(),
+        ignore_patterns: None,
+        metadata_options: dua::TraversalOptions::default(),
+        base_dir: None,
+    };
+    let (_key_send, key_receive) = crossbeam::channel::bounded(0);
+    let mut app = TerminalApp::initialize(
+        &mut terminal,
+        walk_options,
+        ByteFormat::Metric,
+        true,
+        vec![root.to_owned()],
+        false,
+        Config::default(),
+        dua::traverse::Traversal::new(),
+        None,
+    )?;
+    app.state.language = Language::English;
+    app.traverse()?;
+    app.run_until_traversed(&mut terminal, key_receive)?;
+
+    app.process_events(&mut terminal, into_codes("o"))?;
+
+    app.process_events(&mut terminal, into_codes("X"))?;
+
+    assert_eq!(
+        marked_file_names(&app, "only the generated Python cache is marked"),
+        BTreeSet::from(["__pycache__".to_string()])
     );
     Ok(())
 }

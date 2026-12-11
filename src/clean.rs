@@ -51,6 +51,47 @@ fn is_node_modules_name(name: &OsStr) -> bool {
         .eq_ignore_ascii_case(b"node_modules")
 }
 
+fn is_inside_node_modules(path: &Path) -> bool {
+    path.ancestors()
+        .skip(1)
+        .filter_map(Path::file_name)
+        .any(is_node_modules_name)
+}
+
+/// Check a real directory's name and filesystem markers, excluding Git metadata and installed packages.
+/// This does not perform the separate Git index checks used by `dua clean`.
+#[must_use]
+pub fn has_cleanup_markers(path: &Path) -> bool {
+    let raw_name = path.file_name().unwrap_or_default();
+    if !is_cleanup_dir_name(raw_name)
+        || !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+    {
+        return false;
+    }
+    let Ok(path) = path.canonicalize() else {
+        return false;
+    };
+    let name = path.file_name().unwrap_or_default();
+    if name != raw_name
+        || is_inside_node_modules(&path)
+        || path
+            .components()
+            .any(|component| is_git_dir_name(component.as_os_str()))
+    {
+        return false;
+    }
+
+    let mut progress = Progress::default();
+    if let Some(names) = required_parent_manifests(name) {
+        path.parent()
+            .is_some_and(|parent| has_regular_file(parent, names, &mut progress))
+    } else if name == ".venv" || name == "venv" {
+        has_regular_file(&path, &["pyvenv.cfg"], &mut progress)
+    } else {
+        true
+    }
+}
+
 /// Project manifests found in a directory listing, so its children need no extra reads.
 #[derive(Clone, Copy)]
 struct Manifests {
@@ -135,11 +176,7 @@ pub(crate) fn discover(
         if root
             .components()
             .any(|component| is_git_dir_name(component.as_os_str()))
-            || root
-                .ancestors()
-                .skip(1)
-                .filter_map(Path::file_name)
-                .any(is_node_modules_name)
+            || is_inside_node_modules(&root)
         {
             continue;
         }
@@ -435,6 +472,43 @@ mod tests {
         for name in ["build", "dist", "Target", ".git", "project/target"] {
             assert!(!is_cleanup_dir_name(OsStr::new(name)), "{name}");
         }
+    }
+
+    #[test]
+    fn checks_markers_without_selecting_installed_packages() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let node = node_project(root, "web");
+        let nested = node_project(&node, "installed-package");
+        let global = directory(root, "install/lib/node_modules");
+        let workspace = directory(root, "workspace/node_modules");
+        fs::write(workspace.parent().unwrap().join("pnpm-workspace.yaml"), "").unwrap();
+        let venv = directory(root, "project/.venv");
+        assert!(!has_cleanup_markers(&venv));
+        fs::write(venv.join("pyvenv.cfg"), "").unwrap();
+
+        for candidate in [&node, &workspace, &venv] {
+            assert!(has_cleanup_markers(candidate), "{}", candidate.display());
+        }
+        let git_metadata = directory(root, ".git/__pycache__");
+        for noncandidate in [&nested, &global, &git_metadata] {
+            assert!(
+                !has_cleanup_markers(noncandidate),
+                "{}",
+                noncandidate.display()
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn cleanup_markers_do_not_follow_directory_symlinks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let cache = directory(root, "actual/__pycache__");
+        let link = root.join("__pycache__");
+        std::os::unix::fs::symlink(cache, &link).unwrap();
+        assert!(!has_cleanup_markers(&link));
     }
 
     #[test]
