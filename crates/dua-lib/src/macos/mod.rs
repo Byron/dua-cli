@@ -163,6 +163,14 @@ pub struct Metadata {
     /// Unlike `ino`, clone identity can be shared by copy-on-write clones with distinct inodes.
     clone_id: Option<NonZeroU64>,
     modified: Option<SystemTime>,
+    /// Birth, status-change and access time as Unix seconds (0 = unknown), and the other `stat` fields.
+    birth_secs: i64,
+    change_secs: i64,
+    access_secs: i64,
+    uid: u32,
+    gid: u32,
+    mode: u32,
+    flags: u32,
     dev: u64,
     ino: u64,
     nlink: u64,
@@ -181,6 +189,13 @@ impl Metadata {
             data_allocated_size: data_fork.map_or(allocated_size, |fork| fork.allocated_size),
             clone_id: data_fork.and_then(|fork| fork.clone_id),
             modified: metadata.modified().ok(),
+            birth_secs: std::os::macos::fs::MetadataExt::st_birthtime(metadata),
+            change_secs: metadata.ctime(),
+            access_secs: metadata.atime(),
+            uid: metadata.uid(),
+            gid: metadata.gid(),
+            mode: metadata.mode(),
+            flags: std::os::macos::fs::MetadataExt::st_flags(metadata),
             dev: metadata.dev(),
             ino: metadata.ino(),
             nlink: metadata.nlink(),
@@ -217,6 +232,48 @@ impl Metadata {
     pub fn modified(&self) -> io::Result<SystemTime> {
         self.modified
             .ok_or_else(|| invalid_data("macOS modification time is unavailable"))
+    }
+
+    /// Return the creation (birth) time in Unix seconds, or 0 if unknown.
+    #[must_use]
+    pub fn birthtime(&self) -> i64 {
+        self.birth_secs
+    }
+
+    /// Return the status-change time in Unix seconds, or 0 if unknown.
+    #[must_use]
+    pub fn ctime(&self) -> i64 {
+        self.change_secs
+    }
+
+    /// Return the last access time in Unix seconds, or 0 if unknown.
+    #[must_use]
+    pub fn atime(&self) -> i64 {
+        self.access_secs
+    }
+
+    /// Return the owner's user id.
+    #[must_use]
+    pub fn uid(&self) -> u32 {
+        self.uid
+    }
+
+    /// Return the owner's group id.
+    #[must_use]
+    pub fn gid(&self) -> u32 {
+        self.gid
+    }
+
+    /// Return the file type and permission bits, as `st_mode`.
+    #[must_use]
+    pub fn mode(&self) -> u32 {
+        self.mode
+    }
+
+    /// Return the BSD file flags, as `st_flags`.
+    #[must_use]
+    pub fn flags(&self) -> u32 {
+        self.flags
     }
 
     /// Return the device number of the filesystem containing this entry.
@@ -663,6 +720,13 @@ impl ParsedRecord {
                 self.modified
                     .ok_or_else(|| invalid_data("missing modification timestamp"))?,
             ),
+            birth_secs: self.birth_secs,
+            change_secs: self.change_secs,
+            access_secs: self.access_secs,
+            uid: self.uid,
+            gid: self.gid,
+            mode: self.mode,
+            flags: self.flags,
             dev: self
                 .device
                 .ok_or_else(|| invalid_data("missing device number"))?,

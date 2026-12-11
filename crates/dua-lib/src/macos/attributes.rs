@@ -140,6 +140,13 @@ pub(super) struct ParsedRecord {
     pub(super) device: Option<u64>,
     pub(super) object_type: Option<u32>,
     pub(super) modified: Option<SystemTime>,
+    /// Seconds since the Unix epoch; 0 when the attribute was not returned.
+    pub(super) birth_secs: i64,
+    pub(super) change_secs: i64,
+    pub(super) access_secs: i64,
+    pub(super) uid: u32,
+    pub(super) gid: u32,
+    pub(super) mode: u32,
     pub(super) flags: u32,
     pub(super) inode: Option<u64>,
     pub(super) error: u32,
@@ -242,8 +249,11 @@ pub(super) fn parse_record(
         }
     }
     if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_CRTIME, pack_invalid) {
+        let seconds = cursor.take_i64()?;
         cursor.take_i64()?;
-        cursor.take_i64()?;
+        if returned.commonattr & libc::ATTR_CMN_CRTIME != 0 {
+            record.birth_secs = seconds;
+        }
     }
     if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_MODTIME, pack_invalid) {
         let seconds = cursor.take_i64()?;
@@ -274,21 +284,36 @@ pub(super) fn parse_record(
         }
     }
     if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_CHGTIME, pack_invalid) {
+        let seconds = cursor.take_i64()?;
         cursor.take_i64()?;
-        cursor.take_i64()?;
+        if returned.commonattr & libc::ATTR_CMN_CHGTIME != 0 {
+            record.change_secs = seconds;
+        }
     }
     if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_ACCTIME, pack_invalid) {
+        let seconds = cursor.take_i64()?;
         cursor.take_i64()?;
-        cursor.take_i64()?;
+        if returned.commonattr & libc::ATTR_CMN_ACCTIME != 0 {
+            record.access_secs = seconds;
+        }
     }
     if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_OWNERID, pack_invalid) {
-        cursor.take_u32()?;
+        let uid = cursor.take_u32()?;
+        if returned.commonattr & libc::ATTR_CMN_OWNERID != 0 {
+            record.uid = uid;
+        }
     }
     if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_GRPID, pack_invalid) {
-        cursor.take_u32()?;
+        let gid = cursor.take_u32()?;
+        if returned.commonattr & libc::ATTR_CMN_GRPID != 0 {
+            record.gid = gid;
+        }
     }
     if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_ACCESSMASK, pack_invalid) {
-        cursor.take_u32()?;
+        let mode = cursor.take_u32()?;
+        if returned.commonattr & libc::ATTR_CMN_ACCESSMASK != 0 {
+            record.mode = mode;
+        }
     }
     if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_FLAGS, pack_invalid) {
         let flags = cursor.take_u32()?;
