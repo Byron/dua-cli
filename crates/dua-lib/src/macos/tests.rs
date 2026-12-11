@@ -95,12 +95,12 @@ fn unsupported_targets_start_with_ordinary_directory_reads() {
 fn metadata_and_entries_keep_clone_tracking_compact() {
     assert_eq!(
         size_of::<Metadata>(),
-        80,
+        120,
         "effective data allocation and clone identity must not require another discriminant"
     );
     assert_eq!(
         size_of::<Entry>(),
-        144,
+        184,
         "native directory entries must retain compact inline metadata"
     );
 }
@@ -253,6 +253,21 @@ fn bulk_metadata_matches_std_for_regular_files_resource_forks_and_symlinks() {
             "{:?} modification time",
             entry.file_name
         );
+        {
+            use std::os::macos::fs::MetadataExt as _;
+            let name = &entry.file_name;
+            assert_eq!(
+                metadata.birthtime(),
+                direct.st_birthtime(),
+                "{name:?} btime"
+            );
+            assert_eq!(metadata.ctime(), direct.ctime(), "{name:?} ctime");
+            assert_eq!(metadata.atime(), direct.atime(), "{name:?} atime");
+            assert_eq!(metadata.uid(), direct.uid(), "{name:?} uid");
+            assert_eq!(metadata.gid(), direct.gid(), "{name:?} gid");
+            assert_eq!(metadata.mode(), direct.mode(), "{name:?} mode");
+            assert_eq!(metadata.flags(), direct.st_flags(), "{name:?} flags");
+        }
         assert_eq!(
             entry.file_type.is_symlink(),
             direct.file_type().is_symlink(),
