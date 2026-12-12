@@ -98,6 +98,17 @@ pub(super) struct DataFork {
     pub(super) clone_id: Option<NonZeroU64>,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct StatFields {
+    pub(super) birthtime: i64,
+    pub(super) ctime: i64,
+    pub(super) atime: i64,
+    pub(super) uid: u32,
+    pub(super) gid: u32,
+    pub(super) mode: u32,
+    pub(super) flags: u32,
+}
+
 #[cfg(any(dua_macos_bulk, test))]
 pub(super) fn requested_attributes(list_only: bool, include_apfs: bool) -> libc::attrlist {
     let mut attributes = libc::attrlist {
@@ -140,7 +151,7 @@ pub(super) struct ParsedRecord {
     pub(super) device: Option<u64>,
     pub(super) object_type: Option<u32>,
     pub(super) modified: Option<SystemTime>,
-    pub(super) flags: u32,
+    pub(super) stat: StatFields,
     pub(super) inode: Option<u64>,
     pub(super) error: u32,
     pub(super) file_links: Option<u64>,
@@ -241,10 +252,11 @@ pub(super) fn parse_record(
             record.object_type = Some(object_type);
         }
     }
-    if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_CRTIME, pack_invalid) {
-        cursor.take_i64()?;
-        cursor.take_i64()?;
-    }
+    let common = returned.commonattr;
+    let take_seconds = |cursor: &mut Cursor<'_>, attr| {
+        cursor.take_returned(common, attr, pack_invalid, Cursor::take_seconds)
+    };
+    record.stat.birthtime = take_seconds(&mut cursor, libc::ATTR_CMN_CRTIME)?;
     if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_MODTIME, pack_invalid) {
         let seconds = cursor.take_i64()?;
         let nanoseconds = cursor.take_i64()?;
@@ -273,29 +285,15 @@ pub(super) fn parse_record(
             };
         }
     }
-    if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_CHGTIME, pack_invalid) {
-        cursor.take_i64()?;
-        cursor.take_i64()?;
-    }
-    if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_ACCTIME, pack_invalid) {
-        cursor.take_i64()?;
-        cursor.take_i64()?;
-    }
-    if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_OWNERID, pack_invalid) {
-        cursor.take_u32()?;
-    }
-    if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_GRPID, pack_invalid) {
-        cursor.take_u32()?;
-    }
-    if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_ACCESSMASK, pack_invalid) {
-        cursor.take_u32()?;
-    }
-    if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_FLAGS, pack_invalid) {
-        let flags = cursor.take_u32()?;
-        if returned.commonattr & libc::ATTR_CMN_FLAGS != 0 {
-            record.flags = flags;
-        }
-    }
+    record.stat.ctime = take_seconds(&mut cursor, libc::ATTR_CMN_CHGTIME)?;
+    record.stat.atime = take_seconds(&mut cursor, libc::ATTR_CMN_ACCTIME)?;
+    let take_u32 = |cursor: &mut Cursor<'_>, attr| {
+        cursor.take_returned(common, attr, pack_invalid, Cursor::take_u32)
+    };
+    record.stat.uid = take_u32(&mut cursor, libc::ATTR_CMN_OWNERID)?;
+    record.stat.gid = take_u32(&mut cursor, libc::ATTR_CMN_GRPID)?;
+    record.stat.mode = take_u32(&mut cursor, libc::ATTR_CMN_ACCESSMASK)?;
+    record.stat.flags = take_u32(&mut cursor, libc::ATTR_CMN_FLAGS)?;
     if attribute_is_packed(returned.commonattr, libc::ATTR_CMN_FILEID, pack_invalid) {
         let inode = cursor.take_u64()?;
         if returned.commonattr & libc::ATTR_CMN_FILEID != 0 {
@@ -435,6 +433,30 @@ impl<'a> Cursor<'a> {
     fn take_i64(&mut self) -> io::Result<i64> {
         Ok(i64::from_ne_bytes(self.take()?))
     }
+
+    fn take_seconds(&mut self) -> io::Result<i64> {
+        let seconds = self.take_i64()?;
+        self.take_i64()?;
+        Ok(seconds)
+    }
+
+    fn take_returned<T: Default>(
+        &mut self,
+        returned: libc::attrgroup_t,
+        attribute: libc::attrgroup_t,
+        pack_invalid: bool,
+        read: impl FnOnce(&mut Self) -> io::Result<T>,
+    ) -> io::Result<T> {
+        if !attribute_is_packed(returned, attribute, pack_invalid) {
+            return Ok(T::default());
+        }
+        let value = read(self)?;
+        Ok(if returned & attribute == 0 {
+            T::default()
+        } else {
+            value
+        })
+    }
 }
 
 pub(super) fn invalid_data(message: &'static str) -> io::Error {
@@ -452,6 +474,27 @@ mod tests {
             object_type: Some(object_type),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn unreturned_attributes_consume_space_only_in_packed_records() {
+        let bytes = 42u32.to_ne_bytes();
+        let mut cursor = Cursor::new(&bytes);
+        let attr = libc::ATTR_CMN_OWNERID;
+        assert_eq!(
+            cursor
+                .take_returned(0, attr, false, Cursor::take_u32)
+                .unwrap(),
+            0
+        );
+        assert_eq!(cursor.bytes, bytes);
+        assert_eq!(
+            cursor
+                .take_returned(0, attr, true, Cursor::take_u32)
+                .unwrap(),
+            0
+        );
+        assert_eq!(cursor.bytes, []);
     }
 
     #[test]

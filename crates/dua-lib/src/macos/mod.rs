@@ -4,7 +4,10 @@ use std::{
     ffi::{CString, OsString},
     fmt, fs, io,
     num::NonZeroU64,
-    os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    os::{
+        macos::fs::MetadataExt as _,
+        unix::{ffi::OsStrExt, fs::MetadataExt},
+    },
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant, SystemTime},
@@ -20,8 +23,8 @@ mod attributes;
 
 use attributes::{
     AlignedBuffer, DataFork, ParsedRecord, RecordHeader, RootCloneResponse, SF_FIRMLINK,
-    STAT_BLOCK_BYTES, VDIR, VLNK, VNON, VREG, invalid_data, parse_record, read_record_length,
-    root_clone_attributes,
+    STAT_BLOCK_BYTES, StatFields, VDIR, VLNK, VNON, VREG, invalid_data, parse_record,
+    read_record_length, root_clone_attributes,
 };
 
 #[cfg(dua_macos_bulk)]
@@ -167,6 +170,7 @@ pub struct Metadata {
     ino: u64,
     nlink: u64,
     file_type: FileType,
+    stat: StatFields,
 }
 
 impl Metadata {
@@ -185,6 +189,15 @@ impl Metadata {
             ino: metadata.ino(),
             nlink: metadata.nlink(),
             file_type,
+            stat: StatFields {
+                birthtime: metadata.st_birthtime(),
+                ctime: metadata.ctime(),
+                atime: metadata.atime(),
+                uid: metadata.uid(),
+                gid: metadata.gid(),
+                mode: metadata.mode(),
+                flags: metadata.st_flags(),
+            },
         }
     }
 
@@ -217,6 +230,48 @@ impl Metadata {
     pub fn modified(&self) -> io::Result<SystemTime> {
         self.modified
             .ok_or_else(|| invalid_data("macOS modification time is unavailable"))
+    }
+
+    /// Return the file creation time in Unix seconds, or zero if unavailable.
+    #[must_use]
+    pub fn birthtime(&self) -> i64 {
+        self.stat.birthtime
+    }
+
+    /// Return the last metadata change time in Unix seconds.
+    #[must_use]
+    pub fn ctime(&self) -> i64 {
+        self.stat.ctime
+    }
+
+    /// Return the last access time in Unix seconds.
+    #[must_use]
+    pub fn atime(&self) -> i64 {
+        self.stat.atime
+    }
+
+    /// Return the numeric user ID of the owner.
+    #[must_use]
+    pub fn uid(&self) -> u32 {
+        self.stat.uid
+    }
+
+    /// Return the numeric group ID of the owner.
+    #[must_use]
+    pub fn gid(&self) -> u32 {
+        self.stat.gid
+    }
+
+    /// Return the file type and permission bits as in `stat.st_mode`.
+    #[must_use]
+    pub fn mode(&self) -> u32 {
+        self.stat.mode
+    }
+
+    /// Return the BSD file flags as in `stat.st_flags`.
+    #[must_use]
+    pub fn flags(&self) -> u32 {
+        self.stat.flags
     }
 
     /// Return the device number of the filesystem containing this entry.
@@ -531,7 +586,7 @@ impl ReadDir {
             };
             // XNU uses NOCROSSMOUNT for bulk lookup. Directories fall through the FTS contract
             // below, while firmlinks need an explicit path lookup to expose the visible target.
-            let firmlink = parsed.flags & SF_FIRMLINK != 0;
+            let firmlink = parsed.stat.flags & SF_FIRMLINK != 0;
             if firmlink || !parsed.satisfies_fts_stat_contract() {
                 metadata_from_path()
             } else {
@@ -671,6 +726,7 @@ impl ParsedRecord {
                 .ok_or_else(|| invalid_data("missing inode number"))?,
             nlink,
             file_type,
+            stat: self.stat,
         })
     }
 }
