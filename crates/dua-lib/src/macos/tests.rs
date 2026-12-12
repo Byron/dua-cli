@@ -10,6 +10,62 @@ fn options(apfs_clone_metadata: bool) -> Options {
     }
 }
 
+fn assert_stat_fields(metadata: &Metadata, direct: &fs::Metadata) {
+    assert_eq!(metadata.birthtime(), direct.st_birthtime());
+    assert_eq!(metadata.ctime(), direct.ctime());
+    assert_eq!(metadata.atime(), direct.atime());
+    assert_eq!(metadata.uid(), direct.uid());
+    assert_eq!(metadata.gid(), direct.gid());
+    assert_eq!(metadata.mode(), direct.mode());
+    assert_eq!(metadata.flags(), direct.st_flags());
+}
+
+#[test]
+fn walker_metadata_retains_stat_fields() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("file");
+    let link = directory.path().join("link");
+    fs::File::create(&file)
+        .unwrap()
+        .set_times(
+            fs::FileTimes::new().set_accessed(std::time::UNIX_EPOCH - Duration::from_secs(1)),
+        )
+        .unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o751)).unwrap();
+    let c_file = CString::new(file.as_os_str().as_bytes()).unwrap();
+    // SAFETY: c_file is a live NUL-terminated path to the test file.
+    assert_eq!(
+        unsafe { libc::chflags(c_file.as_ptr(), libc::UF_NODUMP) },
+        0
+    );
+    std::os::unix::fs::symlink("file", &link).unwrap();
+
+    let expected = [
+        fs::symlink_metadata(&file).unwrap(),
+        fs::symlink_metadata(&link).unwrap(),
+    ];
+    let mut reader = ReadDir::open(Arc::from(directory.path()), 1, options(false)).unwrap();
+    #[cfg(dua_macos_bulk)]
+    {
+        assert!(reader.refill().unwrap());
+        assert_eq!(reader.remaining, 2);
+        // Without either path, the reader has to use the two buffered records.
+        fs::remove_file(file).unwrap();
+        fs::remove_file(link).unwrap();
+    }
+
+    for _ in &expected {
+        let entry = reader.next().unwrap().unwrap();
+        let direct = match entry.file_name.to_str().unwrap() {
+            "file" => &expected[0],
+            "link" => &expected[1],
+            name => panic!("unexpected entry: {name}"),
+        };
+        assert_stat_fields(&entry.metadata.unwrap().unwrap(), direct);
+    }
+    assert!(reader.next().is_none());
+}
+
 #[test]
 fn parallel_metadata_requires_repeated_waiting_regardless_of_clock_speed() {
     let directory = tempfile::tempdir().unwrap();
@@ -95,12 +151,12 @@ fn unsupported_targets_start_with_ordinary_directory_reads() {
 fn metadata_and_entries_keep_clone_tracking_compact() {
     assert_eq!(
         size_of::<Metadata>(),
-        80,
+        120,
         "effective data allocation and clone identity must not require another discriminant"
     );
     assert_eq!(
         size_of::<Entry>(),
-        144,
+        184,
         "native directory entries must retain compact inline metadata"
     );
 }
@@ -125,7 +181,8 @@ fn directory_reader_rejects_regular_files_before_iteration() {
 fn fallback_reader_enumerates_entries_with_metadata() {
     let directory = tempfile::tempdir().unwrap();
     let fallback_directory = tempfile::tempdir().unwrap();
-    fs::write(fallback_directory.path().join("fallback-file"), b"content").unwrap();
+    let fallback_file = fallback_directory.path().join("fallback-file");
+    fs::write(&fallback_file, b"content").unwrap();
 
     let mut reader = ReadDir::open(Arc::from(directory.path()), 1, options(false)).unwrap();
     reader.fallback = Some(fs::read_dir(fallback_directory.path()).unwrap());
@@ -134,16 +191,19 @@ fn fallback_reader_enumerates_entries_with_metadata() {
         "a bulk probe must not buffer the fallback iterator"
     );
     let entry = reader.next().unwrap().unwrap();
+    let direct = fs::symlink_metadata(&fallback_file).unwrap();
 
     assert_eq!(
         entry.file_name, "fallback-file",
         "the native directory is empty, so this entry must come from the injected fallback reader"
     );
+    let metadata = entry.metadata.unwrap().unwrap();
     assert_eq!(
-        entry.metadata.unwrap().unwrap().len(),
+        metadata.len(),
         7,
         "the fallback reader must collect per-entry metadata"
     );
+    assert_stat_fields(&metadata, &direct);
 }
 
 #[test]
