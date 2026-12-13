@@ -8,6 +8,7 @@ use crate::interactive::{
     widgets::{
         COLOR_MARKED, Entries, EntriesProps, EntryRow, Footer, FooterProps, GlobPane,
         GlobPaneProps, Header, HelpPane, HelpPaneProps, Language, MarkPane, MarkPaneProps,
+        TRASH_SUPPORTED,
     },
 };
 use Constraint::{Length, Max, Min, Percentage};
@@ -336,9 +337,7 @@ fn mark_safety_notice(
         Some(t.deletion_running)
     } else if read_only {
         Some(t.mark_snapshot_read_only)
-    } else if keys.delete_marked.is_empty()
-        && (!cfg!(feature = "trash-move") || keys.trash_marked.is_empty())
-    {
+    } else if keys.delete_marked.is_empty() && (!TRASH_SUPPORTED || keys.trash_marked.is_empty()) {
         Some(t.mark_no_destructive_keys)
     } else {
         None
@@ -607,6 +606,13 @@ mod tests {
         assert_eq!(
             mark_safety_notice(false, true, &config.keys, Language::English),
             Some(Language::English.ui_text().deletion_running)
+        );
+
+        let config: dua::Config =
+            toml::from_str("[keys]\ndelete_marked = []").expect("valid config");
+        assert_eq!(
+            mark_safety_notice(false, false, &config.keys, Language::English).is_none(),
+            TRASH_SUPPORTED
         );
 
         let config: dua::Config =

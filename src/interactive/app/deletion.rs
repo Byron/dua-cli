@@ -103,7 +103,7 @@ fn delete_paths(
             #[cfg(feature = "trash-move")]
             MarkMode::Trash => {
                 let mut stats = RemovalStats::default();
-                if trash::delete(&path).is_ok() {
+                if dua_trash::trash(&path).is_ok() {
                     stats.entries = 1;
                     publish_removed(&path, target, events, cancel);
                 } else {
@@ -362,11 +362,16 @@ mod tests {
     #[test]
     fn reports_an_error_for_a_missing_path() {
         let dir = tempfile::tempdir().unwrap();
-        let mut task =
-            DeletionTask::start(vec![dir.path().join("does-not-exist")], 1, MarkMode::Delete)
-                .unwrap();
+        for mode in [
+            MarkMode::Delete,
+            #[cfg(feature = "trash-move")]
+            MarkMode::Trash,
+        ] {
+            let mut task =
+                DeletionTask::start(vec![dir.path().join("does-not-exist")], 1, mode).unwrap();
 
-        assert_finished(&finish(&mut task), 0, 1, false);
+            assert_finished(&finish(&mut task), 0, 1, false);
+        }
     }
 
     #[test]

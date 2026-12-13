@@ -48,6 +48,16 @@ jobs:
       - name: clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+  test-dua-trash:
+    strategy:
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked -p dua-trash -- --include-ignored
+
   build-and-test-macos-fallback:
     runs-on: macos-15
     steps:
