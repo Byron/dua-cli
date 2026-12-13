@@ -740,8 +740,13 @@ dependencies = [
 name = "dua-trash"
 version = "0.1.0"
 dependencies = [
+ "dirs",
+ "jiff",
+ "log",
  "objc2",
  "objc2-foundation",
+ "percent-encoding",
+ "rustix",
  "tempfile",
 ]
 
