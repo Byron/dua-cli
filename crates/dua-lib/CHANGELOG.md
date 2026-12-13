@@ -5,6 +5,88 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### New Features
+
+- <csr-id-a8a8545d9cba56345906bb8e45051f0edd4e0511/> expose macOS stat fields from the walker
+  <!-- agent -->
+  macOS inventories, backups, and cleanup tools need file ownership, mode,
+  flags, and timestamps. The walker already asks getattrlistbulk for them,
+  but drops most of the values before returning Metadata. Consumers have
+  to lstat each path again to retrieve them.
+  
+  Keep the fields from returned attributes and populate the same fields
+  from the existing stat fallback. Consume packed placeholders without
+  using their contents. The new timestamps expose raw Unix seconds and
+  the layout adds 40 bytes to Metadata and Entry.
+  
+  Supersedes https://github.com/Byron/dua-cli/pull/457
+
+### Bug Fixes
+
+- <csr-id-4728962e957943945a22550e5eb61489f7d5e728/> stop duplicating root paths that end in `..`
+  <!-- agent -->
+  `Entry::path()` joins `parent_path` and `file_name` to build the path
+  that `walk()` reads. For `repro/sub`, those fields are `repro` and
+  `sub`, so the join reconstructs `repro/sub`.
+  
+  For `repro/sub/..`, Rust's `Path::parent()` returns `repro/sub` and
+  `Path::file_name()` returns `None`. The old fallback stored the
+  whole root as the name while keeping `repro/sub` as the parent.
+  Joining those fields sent `walk()` to `repro/sub/repro/sub/..`.
+  
+  Split a root only when it has a final file name. Otherwise, store
+  the whole root as the name with an empty parent. In a directory
+  `repro` containing `a.txt` and `sub`, walking `repro/sub/..` now
+  yields that root and the children `repro/sub/../a.txt` and
+  `repro/sub/../sub`.
+  
+  Keeping `..` preserves how Unix resolves it through symlinks. If
+  `repro/link` points to `/tmp/elsewhere/nested`, then `repro/link/..`
+  reaches `/tmp/elsewhere`. Removing `link/..` from the path text
+  would change the target to `repro`.
+  
+  This restores the behavior fixed in a6b6f689 and lost in b1e16a0c.
+  The regression test checks the root and its children with metadata
+  enabled and skipped. The patch passed `make check-pre-push`,
+  workspace Clippy with all targets and features, and `dua-core`
+  test cross-checks for Windows and Linux.
+- <csr-id-05b9b8ea4ae9d7fcc9ed7f5e6885613046223bb0/> include a README in crate packages
+  Cargo omitted README.md from the dua-core package. Add a quick-start
+  guide with an example and point the crate manifest at it so crates.io
+  can display it.
+  
+  Check the package file list before and after the fix, inspect the
+  generated manifest, and run the example against the extracted crate.
+  Also run the dua-core tests and the workspace format check.
+
+### Commit Statistics
+
+<csr-read-only-do-not-edit/>
+
+- 6 commits contributed to the release over the course of 5 calendar days.
+- 10 days passed between releases.
+- 3 commits were understood as [conventional](https://www.conventionalcommits.org).
+- 1 unique issue was worked on: [#454](https://github.com/Byron/dua-cli/issues/454)
+
+### Commit Details
+
+<csr-read-only-do-not-edit/>
+
+<details><summary>view details</summary>
+
+- **[#454](https://github.com/Byron/dua-cli/issues/454)**
+  - Stop duplicating root paths that end in `..` ([`4728962`](https://github.com/Byron/dua-cli/commit/4728962e957943945a22550e5eb61489f7d5e728))
+- **Uncategorized**
+  - Merge pull request #459 from Byron/keep-more-metadata ([`e71d9a0`](https://github.com/Byron/dua-cli/commit/e71d9a033e7f6daee58dae00e7cd7fa2aaf1d4e6))
+  - Expose macOS stat fields from the walker ([`a8a8545`](https://github.com/Byron/dua-cli/commit/a8a8545d9cba56345906bb8e45051f0edd4e0511))
+  - Merge pull request #456 from Byron/fix-incorrect-join ([`c7c5ae1`](https://github.com/Byron/dua-cli/commit/c7c5ae1a380ee9ce1470fab44c741d9c68a84b27))
+  - Merge pull request #449 from Byron/dua-core-readme ([`2dbecd3`](https://github.com/Byron/dua-cli/commit/2dbecd353299bb3812f3b6c1033d7934f629c617))
+  - Include a README in crate packages ([`05b9b8e`](https://github.com/Byron/dua-cli/commit/05b9b8ea4ae9d7fcc9ed7f5e6885613046223bb0))
+
+</details>
+
 ## 7.0.0 (2026-12-03)
 
 A breaking release that cleans up the API a little, while adding on-stat-thread support for
@@ -95,7 +177,7 @@ user-provided work via closure.
 
 <csr-read-only-do-not-edit/>
 
-- 10 commits contributed to the release over the course of 29 calendar days.
+- 11 commits contributed to the release over the course of 29 calendar days.
 - 30 days passed between releases.
 - 5 commits were understood as [conventional](https://www.conventionalcommits.org).
 - 0 issues like '(#ID)' were seen in commit messages
@@ -107,6 +189,7 @@ user-provided work via closure.
 <details><summary>view details</summary>
 
 - **Uncategorized**
+  - Release dua-core v7.0.0, dua-cli v3.1.0, safety bump dua-core v7.0.0 ([`c23b81d`](https://github.com/Byron/dua-cli/commit/c23b81d99f57b9b4f65bc22695052d1931f96c09))
   - Prepare changelog prior to release ([`2320109`](https://github.com/Byron/dua-cli/commit/23201096bf1c334e0017c133f6fec28875ad345e))
   - Merge pull request #436 from Byron/linux-performance ([`6c436d5`](https://github.com/Byron/dua-cli/commit/6c436d58edd8ec5a0678038ee8b5d4ea895bd7fa))
   - Introduce batch-only MultiWalk ([`3eb9cac`](https://github.com/Byron/dua-cli/commit/3eb9cacaf5ecb0c753fd006b6e933d1807ec2ddf))

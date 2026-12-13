@@ -5,6 +5,159 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+The purpose of this release is to replace `trash-rs` with `dua-trash`, a purpose-written minimal
+crate to trash items (instead of deleting them) on supported platforms. This will hopefully
+be less time consuming than trying to maintain `trash-rs`.
+
+### Documentation
+
+- <csr-id-61926252418a34192f1e6d8b6cd4af932cf9c7b7/> explain positional snapshot root matching
+  Document in CLI help and the library docs that roots match by stored position
+  and path. Adding, removing, or reordering roots can make unchanged
+  entries appear as additions and removals. Test that positional matching
+  also applies to sorted root lists.
+  
+  A separate replay to establish root order delays the streaming merge even
+  for single-root snapshots. In a release benchmark with two compressed
+  snapshots of 750,000 files each, that replay raised median time to first
+  output from 19.8 ms to 121.9 ms and total runtime from 163.0 ms to 266.3 ms.
+  Both versions produced identical output on that fixture.
+
+### New Features
+
+- <csr-id-21c478b6080d8a8c411f02d3ac15e646f37f8900/> add a native macOS Trash crate
+  Dua needs the system-assigned Trash location to restore an item after
+  the process exits, including when the platform renames it on collision.
+  Expose both absolute paths and a platform support check through a
+  standalone workspace crate.
+  
+  Use Foundation's NSFileManager on macOS. Resolve the original entry
+  through a native file reference to preserve its identity across
+  firmlinks and its exact name across case-insensitive lookups. Keep the
+  directory requirement of trailing slashes and dot components. Check
+  paths before URL construction so reserved invalid paths produce an I/O
+  error. Return Unsupported on builds without a backend.
+  
+  The initial tests failed to compile without the new API. Regression
+  tests cover files, directories, symlinks, hard links, name collisions,
+  aliases, and invalid traversal. Run round trips through the account's
+  Trash in the dedicated macOS CI job and allow local opt-in.
+  
+  Validated with make tests, workspace Clippy and formatting, native and
+  Intel-target macOS round trips, and a Linux-target check of the fallback.
+
+### Bug Fixes
+
+- <csr-id-39b5bff6c493e03580fdbfa83a84dd34a2327ab8/> only clean `node_modules` that belong to a project
+  `dua clean` accepted every `node_modules` outside Git repositories. That
+  includes a Node installation's own `lib/node_modules`, which holds `npm`
+  and global packages: with mise, nvm or Homebrew's Node in the searched
+  tree, marking everything and deleting removed `npm` from every version.
+  
+  Require a `package.json` beside `node_modules`, as `target` already
+  requires a `Cargo.toml`. A parent's listing records both manifests, so
+  discovery reads no extra directories; explicit inputs read their parent.
+  
+  Also reject a `node_modules` inside another one. Once the installation's
+  folder is no longer a candidate, discovery reaches `npm/node_modules`,
+  which sits beside npm's own `package.json` but holds npm's bundled
+  dependencies.
+  
+  Test fixtures that meant project dependencies now include the manifest.
+  Two traversal tests that expect rejection would otherwise pass without
+  finding a candidate at all.
+- <csr-id-d5e8866d4065e3884ed340b345cce21defecba86/> keep the starting directory as one snapshot root
+  Also changed `dua i <root>` (explicit root) to be deletable, as it now also
+  is selectable.
+  
+  <!-- agent -->
+  Expanding a directory into separate snapshot roots made a top-level
+  addition or removal shift the other roots. Positional diff matching then
+  reported unchanged siblings as removed and added.
+  
+  Scan and export the directory as one root for implicit and single-directory
+  inputs. Open its contents by default in the TUI and expose the directory
+  in the root list when going up. Open a single-directory snapshot the same
+  way on import.
+  
+  Preserve top-level exclusions during scanning and direct refresh. Keep the
+  starting directory available for navigation and protect it from marking and
+  deletion until its parent is scanned. Use working-directory-relative paths
+  for filesystem access so long descendants can be scanned and refreshed
+  while the snapshot records the absolute root path.
+  
+  Regression coverage includes startup and refresh, snapshot import and
+  export, deletion protection, and long paths on macOS.
+- <csr-id-34f11eb8659abe44540ca0ec69d747a12cd0843c/> flush aggregate tree output at the CLI boundary
+  Let library callers control when their writers flush. Buffer both live and imported CLI trees and report stdout flush errors before exiting.
+
+### Performance
+
+- <csr-id-53c24a8055be5303f149432aec57188a139a9dc8/> batch `aggregate --depth` output into few writes
+  The indented tree is written only after the traversal finished, but stdout
+  is line-buffered, so every entry cost its own `write` syscall. Buffer the
+  tree and flush once at the end.
+  
+  On a tree of 200k files, `dua aggregate -d 5` into a pipe or file goes from
+  0.34s to 0.24s; the output is byte-identical.
+
+### Refactor
+
+- <csr-id-a34d7a805249794d111b5f610998b15cf1ef9dcc/> use dua-trash for interactive Trash moves
+  Wire the optional trash-move feature to the workspace backend and
+  remove the old trash dependency. Use backend availability for the
+  shortcut, marked-items hint, and help.
+  
+  Validate workspace tests, the TUI with trash-move disabled, Clippy,
+  workspace packaging, and Linux, Windows and FreeBSD compile checks.
+  Verify the macOS Ctrl+T path by moving and restoring a temporary file.
+
+### Test
+
+- <csr-id-9168551ae9dd552482441b9857893b358e1dac1e/> satisfy Clippy's empty-assertion lint
+  <!-- agent -->
+  Compare cleanup scan results to an empty vector so Clippy passes and
+  failed tests show any unexpected paths.
+- <csr-id-fb434125f1dcc5cea706b5d97480af66b5b38402/> pin that `aggregate --depth` batches its output writes
+  Count the `write` calls reaching the underlying writer, which would be one
+  per line without buffering.
+
+### Commit Statistics
+
+<csr-read-only-do-not-edit/>
+
+- 14 commits contributed to the release.
+- 9 days passed between releases.
+- 9 commits were understood as [conventional](https://www.conventionalcommits.org).
+- 1 unique issue was worked on: [#450](https://github.com/Byron/dua-cli/issues/450)
+
+### Commit Details
+
+<csr-read-only-do-not-edit/>
+
+<details><summary>view details</summary>
+
+- **[#450](https://github.com/Byron/dua-cli/issues/450)**
+  - Keep the starting directory as one snapshot root ([`d5e8866`](https://github.com/Byron/dua-cli/commit/d5e8866d4065e3884ed340b345cce21defecba86))
+- **Uncategorized**
+  - Merge pull request #460 from Byron/dua-trash ([`82914fe`](https://github.com/Byron/dua-cli/commit/82914fe14a9234fc2b1fc79925771c0ebaacb6ca))
+  - Use dua-trash for interactive Trash moves ([`a34d7a8`](https://github.com/Byron/dua-cli/commit/a34d7a805249794d111b5f610998b15cf1ef9dcc))
+  - Add a native macOS Trash crate ([`21c478b`](https://github.com/Byron/dua-cli/commit/21c478b6080d8a8c411f02d3ac15e646f37f8900))
+  - Satisfy Clippy's empty-assertion lint ([`9168551`](https://github.com/Byron/dua-cli/commit/9168551ae9dd552482441b9857893b358e1dac1e))
+  - Merge pull request #453 from robinstark/node-modules-needs-package-json ([`83c3c7f`](https://github.com/Byron/dua-cli/commit/83c3c7f861ed4aa9092510d5c5e9c6fe5371e8c9))
+  - Review ([`1bdb513`](https://github.com/Byron/dua-cli/commit/1bdb5135d578d98c04a72dceb2e87235f10259f4))
+  - Only clean `node_modules` that belong to a project ([`39b5bff`](https://github.com/Byron/dua-cli/commit/39b5bff6c493e03580fdbfa83a84dd34a2327ab8))
+  - Merge pull request #452 from Byron/diff-fix ([`f77e1f4`](https://github.com/Byron/dua-cli/commit/f77e1f47de1ae46e06747c80b1bf0bda616eb229))
+  - Explain positional snapshot root matching ([`6192625`](https://github.com/Byron/dua-cli/commit/61926252418a34192f1e6d8b6cd4af932cf9c7b7))
+  - Merge pull request #446 from kolinabir/perf/tree-bufwriter ([`5cca47a`](https://github.com/Byron/dua-cli/commit/5cca47a9185b91a4a1a8f01070b3e38565e58f3a))
+  - Flush aggregate tree output at the CLI boundary ([`34f11eb`](https://github.com/Byron/dua-cli/commit/34f11eb8659abe44540ca0ec69d747a12cd0843c))
+  - Pin that `aggregate --depth` batches its output writes ([`fb43412`](https://github.com/Byron/dua-cli/commit/fb434125f1dcc5cea706b5d97480af66b5b38402))
+  - Batch `aggregate --depth` output into few writes ([`53c24a8`](https://github.com/Byron/dua-cli/commit/53c24a8055be5303f149432aec57188a139a9dc8))
+
+</details>
+
 ## 3.1.1 (2026-12-04)
 
 ### Performance
@@ -49,7 +202,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <csr-read-only-do-not-edit/>
 
-- 6 commits contributed to the release.
+- 7 commits contributed to the release.
 - 1 day passed between releases.
 - 3 commits were understood as [conventional](https://www.conventionalcommits.org).
 - 0 issues like '(#ID)' were seen in commit messages
@@ -61,6 +214,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <details><summary>view details</summary>
 
 - **Uncategorized**
+  - Release dua-cli v3.1.1 ([`d7b55a0`](https://github.com/Byron/dua-cli/commit/d7b55a0e7354724cd2ec3931fba66272a70c11da))
   - Merge pull request #443 from robinstark/faster-lists-and-marks ([`d2eaaca`](https://github.com/Byron/dua-cli/commit/d2eaaca880b864f44fc86f40d57db31de5104bf9))
   - Merge pull request #442 from robinstark/clean-hub-throttle ([`c239f83`](https://github.com/Byron/dua-cli/commit/c239f834ddf4862a9e32cf98daf3f275a431f1a2))
   - Review ([`2178eeb`](https://github.com/Byron/dua-cli/commit/2178eeb859dfc2e31ce63c6a8e4635f53d2d26d7))
