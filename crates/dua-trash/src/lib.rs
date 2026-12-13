@@ -1,9 +1,10 @@
 //! Move filesystem entries to the system trash. macOS uses Foundation's
-//! `NSFileManager` to choose the trash location and handle name collisions.
+//! `NSFileManager` and Windows uses the Shell's Recycle Bin.
 //! Linux follows the [freedesktop Trash Specification].
 //!
 //! [freedesktop Trash Specification]: https://specifications.freedesktop.org/trash/latest/
-#![forbid(unsafe_code)]
+#![cfg_attr(windows, deny(unsafe_code))]
+#![cfg_attr(not(windows), forbid(unsafe_code))]
 #![deny(missing_docs)]
 
 use std::{
@@ -15,12 +16,15 @@ use std::{
 mod freedesktop;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+mod windows;
 
 /// The locations of an item before and after it was moved to the trash.
 ///
 /// Save both paths to move the item back in a later invocation. Check that the
 /// item is still at `trashed_path` and that restoring it won't replace anything
-/// at `original_path`.
+/// at `original_path`. On Windows, the Recycle Bin tracks metadata separately
+/// from the payload at `trashed_path`.
 #[derive(Debug)]
 pub struct TrashedItem {
     /// Absolute path to the original entry, including its on-disk name.
@@ -34,7 +38,7 @@ pub struct TrashedItem {
 /// Individual operations can still fail depending on the item and filesystem.
 #[must_use]
 pub const fn is_supported() -> bool {
-    cfg!(any(target_os = "linux", target_os = "macos"))
+    cfg!(any(target_os = "linux", target_os = "macos", windows))
 }
 
 /// Move a file or directory to the system trash and return its locations.
@@ -54,7 +58,11 @@ pub fn trash(path: impl AsRef<Path>) -> io::Result<TrashedItem> {
         let path = path.as_ref();
         macos::trash(path, &std::path::absolute(path)?)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    {
+        windows::trash(path.as_ref())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = path;
         Err(io::Error::new(

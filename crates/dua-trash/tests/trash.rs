@@ -145,7 +145,7 @@ mod macos {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 #[test]
 fn reports_trashing_as_unsupported() {
     assert!(!dua_trash::is_supported());

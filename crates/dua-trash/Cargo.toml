@@ -21,7 +21,12 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std", "NSError", "NSFileManager", "NSString", "NSURL",
 ] }
 
-[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell",
+] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dev-dependencies]
 tempfile.workspace = true
 
 [lints]
