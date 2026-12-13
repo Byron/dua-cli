@@ -1,0 +1,21 @@
+[package]
+name = "dua-trash"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Move filesystem entries to the system trash"
+license.workspace = true
+rust-version = "1.88"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.3"
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std", "NSError", "NSFileManager", "NSString", "NSURL",
+] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
