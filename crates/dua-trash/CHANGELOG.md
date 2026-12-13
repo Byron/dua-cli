@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.1.0 (2026-12-13)
 
 ### New Features
 
@@ -61,7 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <csr-read-only-do-not-edit/>
 
-- 4 commits contributed to the release.
+- 5 commits contributed to the release.
 - 3 commits were understood as [conventional](https://www.conventionalcommits.org).
 - 0 issues like '(#ID)' were seen in commit messages
 
@@ -72,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <details><summary>view details</summary>
 
 - **Uncategorized**
+  - Update changelogs prior to release ([`64caaaa`](https://github.com/Byron/dua-cli/commit/64caaaad581733b8fde3c7f59e095a6e90ea9b24))
   - Merge pull request #460 from Byron/dua-trash ([`82914fe`](https://github.com/Byron/dua-cli/commit/82914fe14a9234fc2b1fc79925771c0ebaacb6ca))
   - Use the native Windows Recycle Bin ([`62a7d73`](https://github.com/Byron/dua-cli/commit/62a7d73248cda455e2dbb450152cc6c7b65a4f11))
   - Implement the freedesktop Trash Specification on Linux ([`1f7213e`](https://github.com/Byron/dua-cli/commit/1f7213e871d8f87c730f134ca0032dc5af7d40bd))

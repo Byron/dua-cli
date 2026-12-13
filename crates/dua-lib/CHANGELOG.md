@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 7.1.0 (2026-12-13)
 
 ### New Features
 
@@ -65,7 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <csr-read-only-do-not-edit/>
 
-- 6 commits contributed to the release over the course of 5 calendar days.
+- 7 commits contributed to the release over the course of 6 calendar days.
 - 10 days passed between releases.
 - 3 commits were understood as [conventional](https://www.conventionalcommits.org).
 - 1 unique issue was worked on: [#454](https://github.com/Byron/dua-cli/issues/454)
@@ -79,6 +79,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **[#454](https://github.com/Byron/dua-cli/issues/454)**
   - Stop duplicating root paths that end in `..` ([`4728962`](https://github.com/Byron/dua-cli/commit/4728962e957943945a22550e5eb61489f7d5e728))
 - **Uncategorized**
+  - Update changelogs prior to release ([`64caaaa`](https://github.com/Byron/dua-cli/commit/64caaaad581733b8fde3c7f59e095a6e90ea9b24))
   - Merge pull request #459 from Byron/keep-more-metadata ([`e71d9a0`](https://github.com/Byron/dua-cli/commit/e71d9a033e7f6daee58dae00e7cd7fa2aaf1d4e6))
   - Expose macOS stat fields from the walker ([`a8a8545`](https://github.com/Byron/dua-cli/commit/a8a8545d9cba56345906bb8e45051f0edd4e0511))
   - Merge pull request #456 from Byron/fix-incorrect-join ([`c7c5ae1`](https://github.com/Byron/dua-cli/commit/c7c5ae1a380ee9ce1470fab44c741d9c68a84b27))
