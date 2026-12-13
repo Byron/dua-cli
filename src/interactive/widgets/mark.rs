@@ -21,7 +21,7 @@ use tui::{
     buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
-    text::{Line, Span, Text},
+    text::{Line, Span},
     widgets::{
         Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, StatefulWidget,
         Widget,
@@ -191,7 +191,7 @@ impl MarkPane {
             return Some(self.prepare_deletion(MarkMode::Delete));
         }
         #[cfg(feature = "trash-move")]
-        if allow_changes && keys.trash_marked.matches(key) {
+        if allow_changes && super::TRASH_SUPPORTED && keys.trash_marked.matches(key) {
             return Some(self.prepare_deletion(MarkMode::Trash));
         }
         if allow_changes && keys.remove_all_marks.matches(key) {
@@ -411,18 +411,22 @@ impl MarkPane {
             if let Some(notice) = safety_notice {
                 Paragraph::new(*notice).render(help_line_area, buf);
             } else {
-                Paragraph::new(Text::from(Line::from(vec![
-                    #[cfg(feature = "trash-move")]
-                    Span::styled(
-                        format!(" {} ", keys.trash_marked),
-                        Style {
-                            fg: Color::White.into(),
-                            bg: Color::Black.into(),
-                            ..default_style
-                        },
-                    ),
-                    #[cfg(feature = "trash-move")]
-                    Span::styled(t.mark_to_trash_or, default_style),
+                let mut line = Line::default();
+                #[cfg(feature = "trash-move")]
+                if super::TRASH_SUPPORTED {
+                    line.spans.extend([
+                        Span::styled(
+                            format!(" {} ", keys.trash_marked),
+                            Style {
+                                fg: Color::White.into(),
+                                bg: Color::Black.into(),
+                                ..default_style
+                            },
+                        ),
+                        Span::styled(t.mark_to_trash_or, default_style),
+                    ]);
+                }
+                line.spans.extend([
                     Span::styled(
                         format!(" {} ", keys.delete_marked),
                         Style {
@@ -433,9 +437,10 @@ impl MarkPane {
                         },
                     ),
                     Span::styled(t.mark_to_delete, default_style),
-                ])))
-                .style(default_style)
-                .render(help_line_area, buf);
+                ]);
+                Paragraph::new(line)
+                    .style(default_style)
+                    .render(help_line_area, buf);
             }
             list_area
         } else {
@@ -676,11 +681,11 @@ mod mark_pane_tests {
             &mut buffer,
         );
 
-        #[cfg(feature = "trash-move")]
-        insta::assert_debug_snapshot!(
-            buffer,
-            "unmapped permanent-delete key alongside trash support",
-            @r#"
+        if crate::interactive::widgets::TRASH_SUPPORTED {
+            insta::assert_debug_snapshot!(
+                buffer,
+                "unmapped permanent-delete key alongside trash support",
+                @r#"
         Buffer {
             area: Rect { x: 0, y: 0, width: 80, height: 4 },
             content: [
@@ -699,8 +704,9 @@ mod mark_pane_tests {
             ]
         }
         "#
-        );
-        #[cfg(not(feature = "trash-move"))]
+            );
+            return;
+        }
         insta::assert_debug_snapshot!(
             buffer,
             "unmapped permanent-delete key without trash support",
@@ -821,6 +827,21 @@ mod mark_pane_tests {
             ),
             Some((_, None))
         ));
+    }
+
+    #[test]
+    fn trash_binding_requires_a_backend() {
+        let (_, action) = MarkPane::default()
+            .process_events(
+                KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
+                &KeysConfig::default(),
+                true,
+            )
+            .expect("the marks stay open");
+        assert_eq!(
+            action.is_some(),
+            crate::interactive::widgets::TRASH_SUPPORTED
+        );
     }
 
     #[test]

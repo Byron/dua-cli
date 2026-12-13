@@ -22,6 +22,11 @@ use tui::style::Color;
 pub const COLOR_MARKED: Color = Color::Yellow;
 pub const COLOR_MARKED_DARK: Color = Color::Rgb(176, 126, 0);
 
+#[cfg(feature = "trash-move")]
+const TRASH_SUPPORTED: bool = dua_trash::is_supported();
+#[cfg(not(feature = "trash-move"))]
+const TRASH_SUPPORTED: bool = false;
+
 static COUNT: std::sync::LazyLock<human_format::Formatter> = std::sync::LazyLock::new(|| {
     let mut formatter = human_format::Formatter::new();
     formatter.with_decimals(0).with_separator("");

@@ -216,11 +216,13 @@ impl HelpPane {
                     Some(t.mark_delete_2),
                 );
                 #[cfg(feature = "trash-move")]
-                hotkey(
-                    keys.trash_marked.to_string(),
-                    t.mark_trash,
-                    Some(t.mark_trash_2),
-                );
+                if super::TRASH_SUPPORTED {
+                    hotkey(
+                        keys.trash_marked.to_string(),
+                        t.mark_trash,
+                        Some(t.mark_trash_2),
+                    );
+                }
                 spacer();
             }
             title(t.app_title);
@@ -374,7 +376,10 @@ mod tests {
             assert!(text.contains(expected), "clipped help text: {expected}");
         }
         #[cfg(feature = "trash-move")]
-        assert!(text.contains(german.mark_trash_2));
+        assert_eq!(
+            text.contains(german.mark_trash_2),
+            crate::interactive::widgets::TRASH_SUPPORTED
+        );
     }
 
     #[test]
