@@ -340,8 +340,9 @@ pub enum Command {
             help_heading = "SVG Options"
         )]
         palette: inferno::flamegraph::Palette,
-        /// Set the image width in pixels. By default, the SVG uses the available width.
-        #[clap(long, value_name = "PIXELS", value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..), help_heading = "SVG Options")]
+        /// Set the image width in pixels (minimum 21). By default, the SVG uses the available width.
+        // Inferno reserves 10 pixels on each side of the frames.
+        #[clap(long, value_name = "PIXELS", value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(21..), help_heading = "SVG Options")]
         width: Option<usize>,
         /// Omit frames narrower than this percentage.
         #[clap(long, default_value_t = inferno::flamegraph::defaults::MIN_WIDTH, value_name = "PERCENT", value_parser = parse_percentage, help_heading = "SVG Options")]
@@ -539,6 +540,13 @@ mod tests {
         assert!((min_width - 0.5).abs() < f64::EPSILON);
         assert_eq!(title, "Disk map");
         assert!(inverted);
+
+        for value in ["1", "19", "20"] {
+            Args::try_parse_from(["dua", "flamegraph", "--width", value])
+                .expect_err("the frame area must have a positive width");
+        }
+        Args::try_parse_from(["dua", "flamegraph", "--width", "21"])
+            .expect("one pixel remains for frames");
 
         for value in ["-1", "101", "NaN"] {
             Args::try_parse_from(["dua", "flamegraph", "--min-width", value])
