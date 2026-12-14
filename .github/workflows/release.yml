@@ -1,71 +1,16 @@
-# The way this works is a little weird. But basically, the create-release job
-# runs purely to initialize the GitHub release itself. Once done, the upload
-# URL of the release is saved as an artifact.
-#
-# The build-release job runs only once create-release is finished. It gets
-# the release upload URL by downloading the corresponding artifact (which was
-# uploaded by create-release). It then builds the release executables for each
-# supported platform and attaches them as release assets to the previously
-# created release.
-#
-# The key here is that we create the release only once.
-
+# Manual runs build the same archives as tag pushes, but only tag pushes publish them.
 name: release
 on:
+  workflow_dispatch:
   push:
-    # Enable when testing release infrastructure on a branch.
-    # branches:
-    # - ag/release
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
 jobs:
-  create-release:
-    name: create-release
-    runs-on: ubuntu-latest
-    # env:
-    # Set to force version number, e.g., when no tag exists.
-    # ARTIFACT_VERSION: TEST-0.0.0
-    steps:
-      - name: Create artifacts directory
-        run: mkdir artifacts
-
-      - name: Get the release version from the tag
-        if: env.ARTIFACT_VERSION == ''
-        run: |
-          echo "ARTIFACT_VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
-          echo "version is: ${{ env.ARTIFACT_VERSION }}"
-
-      - name: Create GitHub release
-        id: release
-        uses: ncipollo/release-action@v1
-        with:
-          tag: ${{ env.ARTIFACT_VERSION }}
-          name: ${{ env.ARTIFACT_VERSION }}
-          allowUpdates: true
-          omitBody: true
-          omitPrereleaseDuringUpdate: true
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Save release upload URL to artifact
-        run: echo "${{ steps.release.outputs.upload_url }}" > artifacts/release-upload-url
-
-      - name: Save version number to artifact
-        run: echo "${{ env.ARTIFACT_VERSION }}" > artifacts/release-version
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: artifacts
-          path: artifacts
-
   build-release:
     name: build-release
-    needs: ["create-release"]
     runs-on: ${{ matrix.os }}
     permissions:
-      attestations: write
-      contents: write
-      id-token: write
+      contents: read
     env:
       # Emit backtraces on panics.
       RUST_BACKTRACE: 1
@@ -139,22 +84,6 @@ jobs:
       - name: Install Cross
         if: matrix.os != 'windows-2022'
         run: cargo install cross
-
-      - name: Get release download URL
-        uses: actions/download-artifact@v4.1.7
-        with:
-          name: artifacts
-          path: artifacts
-
-      - name: Set release upload URL and release version
-        shell: bash
-        run: |
-          release_upload_url="$(cat artifacts/release-upload-url)"
-          echo "RELEASE_UPLOAD_URL=$release_upload_url" >> $GITHUB_ENV
-          echo "release upload url: $RELEASE_UPLOAD_URL"
-          release_version="$(cat artifacts/release-version)"
-          echo "RELEASE_VERSION=$release_version" >> $GITHUB_ENV
-          echo "release version: $RELEASE_VERSION"
 
       - name: Build release binary (Linux and macOS)
         if: matrix.os != 'windows-2022'
@@ -234,7 +163,12 @@ jobs:
       - name: Build archive
         shell: bash
         run: |
-          staging="${{ env.EXE_NAME }}-${{ env.RELEASE_VERSION }}-${{ matrix.target }}"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            version="$GITHUB_REF_NAME"
+          else
+            version="build-${GITHUB_SHA:0:7}"
+          fi
+          staging="${EXE_NAME}-${version}-${{ matrix.target }}"
           mkdir -p "$staging"/complete
 
           cp {README.md,LICENSE,CHANGELOG.md} "$staging/"
@@ -242,31 +176,57 @@ jobs:
           if [ "${{ matrix.os }}" = "windows-2022" ]; then
             cp "target/${{ matrix.target }}/release/${{ env.EXE_NAME }}.exe" "$staging/"
             7z a "$staging.zip" "$staging"
-            echo "ASSET=$staging.zip" >> $GITHUB_ENV
+            echo "ASSET=$staging.zip" >> "$GITHUB_ENV"
           else
             cp "target/${{ matrix.target }}/release/${{ env.EXE_NAME }}" "$staging/"
             tar czf "$staging.tar.gz" "$staging"
-            echo "ASSET=$staging.tar.gz" >> $GITHUB_ENV
+            echo "ASSET=$staging.tar.gz" >> "$GITHUB_ENV"
           fi
 
-      - name: Attest release archive
+      - name: Upload archive as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: ${{ env.ASSET }}
+          if-no-files-found: error
+
+  publish-release:
+    name: publish-release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: ["build-release"]
+    runs-on: ubuntu-latest
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    steps:
+      - name: Download release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Attest release archives
         uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4.2.1
         with:
-          subject-path: ${{ env.ASSET }}
+          subject-path: artifacts/*
 
-      - name: Upload release archive
-        uses: actions/upload-release-asset@v1.0.1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish GitHub release
+        uses: ncipollo/release-action@v1
         with:
-          upload_url: ${{ env.RELEASE_UPLOAD_URL }}
-          asset_path: ${{ env.ASSET }}
-          asset_name: ${{ env.ASSET }}
-          asset_content_type: application/octet-stream
+          tag: ${{ github.ref_name }}
+          artifacts: artifacts/*
+          artifactContentType: application/octet-stream
+          artifactErrorsFailBuild: true
+          allowUpdates: true
+          replacesArtifacts: false
+          omitBody: true
+          omitPrereleaseDuringUpdate: true
 
   validate-release-install:
     name: validate release installation
-    needs: ["build-release"]
+    needs: ["publish-release"]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -274,7 +234,7 @@ jobs:
 
   winget-release:
     name: winget-release
-    needs: ["build-release"]
+    needs: ["publish-release"]
     runs-on: windows-latest
     steps:
       - uses: vedantmgoyal9/winget-releaser@main
