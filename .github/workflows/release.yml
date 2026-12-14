@@ -67,13 +67,6 @@ jobs:
       contents: write
       id-token: write
     env:
-      # For some builds, we use cross to test on 32-bit and big-endian
-      # systems.
-      CARGO: cargo
-      # When CARGO is set to CROSS, this is set to `--target matrix.target`.
-      TARGET_FLAGS:
-      # When CARGO is set to CROSS, TARGET_DIR includes matrix.target.
-      TARGET_DIR: ./target
       # Emit backtraces on panics.
       RUST_BACKTRACE: 1
       # The name of the executable to expect
@@ -143,19 +136,9 @@ jobs:
           override: true
           target: ${{ matrix.target }}
 
-      - name: Use Cross
-        # if: matrix.os != 'windows-2022'
-        run: |
-          cargo install cross
-          echo "CARGO=cross" >> $GITHUB_ENV
-          echo "TARGET_FLAGS=--target ${{ matrix.target }}" >> $GITHUB_ENV
-          echo "TARGET_DIR=./target/${{ matrix.target }}" >> $GITHUB_ENV
-
-      - name: Show command used for Cargo
-        run: |
-          echo "cargo command is: ${{ env.CARGO }}"
-          echo "target flag is: ${{ env.TARGET_FLAGS }}"
-          echo "target dir is: ${{ env.TARGET_DIR }}"
+      - name: Install Cross
+        if: matrix.os != 'windows-2022'
+        run: cargo install cross
 
       - name: Get release download URL
         uses: actions/download-artifact@v4.1.7
@@ -173,8 +156,53 @@ jobs:
           echo "RELEASE_VERSION=$release_version" >> $GITHUB_ENV
           echo "release version: $RELEASE_VERSION"
 
-      - name: Build release binary
-        run: ${{ env.CARGO }} build --verbose --release ${{ env.TARGET_FLAGS }}
+      - name: Build release binary (Linux and macOS)
+        if: matrix.os != 'windows-2022'
+        run: cross build --verbose --release --target "${{ matrix.target }}"
+
+      - name: Build release binary (Windows)
+        if: matrix.os == 'windows-2022'
+        run: cargo build --verbose --release --target "${{ matrix.target }}"
+
+      - name: Verify Windows executable architecture
+        if: matrix.os == 'windows-2022'
+        shell: pwsh
+        env:
+          RUST_TARGET: ${{ matrix.target }}
+        run: |
+          $expected = @{
+            'x86_64-pc-windows-msvc' = 0x8664
+            'i686-pc-windows-msvc' = 0x014C
+            'aarch64-pc-windows-msvc' = 0xAA64
+          }[$env:RUST_TARGET]
+          if ($null -eq $expected) {
+            throw "Unknown Windows target: $env:RUST_TARGET"
+          }
+
+          $path = "target/$env:RUST_TARGET/release/$($env:EXE_NAME).exe"
+          $reader = [System.IO.BinaryReader]::new([System.IO.File]::OpenRead($path))
+          try {
+            if ($reader.BaseStream.Length -lt 64 -or $reader.ReadUInt16() -ne 0x5A4D) {
+              throw "Missing DOS header: $path"
+            }
+            $reader.BaseStream.Position = 0x3C
+            $offset = $reader.ReadUInt32()
+            if ($offset -lt 64 -or $offset -gt ($reader.BaseStream.Length - 6)) {
+              throw "Invalid PE header offset: $path"
+            }
+            $reader.BaseStream.Position = $offset
+            if ($reader.ReadUInt32() -ne 0x00004550) {
+              throw "Invalid PE signature: $path"
+            }
+
+            $machine = $reader.ReadUInt16()
+            if ($machine -ne $expected) {
+              throw ("{0}: expected PE Machine 0x{1:X4}, found 0x{2:X4}" -f $path, $expected, $machine)
+            }
+            Write-Host ("{0}: verified PE Machine 0x{1:X4}" -f $path, $machine)
+          } finally {
+            $reader.Dispose()
+          }
 
       - name: Strip release binary (linux and macos)
         if: matrix.build == 'linux' || startsWith(matrix.os, 'macos-')
@@ -212,8 +240,7 @@ jobs:
           cp {README.md,LICENSE,CHANGELOG.md} "$staging/"
 
           if [ "${{ matrix.os }}" = "windows-2022" ]; then
-            # cp "target/${{ matrix.target }}/release/${{ env.EXE_NAME }}.exe" "$staging/"
-            cp "target/release/${{ env.EXE_NAME }}.exe" "$staging/"
+            cp "target/${{ matrix.target }}/release/${{ env.EXE_NAME }}.exe" "$staging/"
             7z a "$staging.zip" "$staging"
             echo "ASSET=$staging.zip" >> $GITHUB_ENV
           else
