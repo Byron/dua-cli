@@ -101,7 +101,8 @@ fn main() -> Result<()> {
     let global_traversal_options_used = traversal_options_on_command_line(&matches);
     let global_format_used =
         matches.value_source("format") == Some(clap::parser::ValueSource::CommandLine);
-    let opt = options::Args::from_arg_matches(&matches)?;
+    let mut opt = options::Args::from_arg_matches(&matches)?;
+    apply_command_line_precedence(&mut opt, &matches);
 
     if let Some(log_file) = &opt.log_file {
         log_panics::init();
@@ -664,6 +665,43 @@ fn traversal_options_on_command_line(matches: &clap::ArgMatches) -> bool {
         || matches.value_source("deduplicate_apfs_clones")
             == Some(clap::parser::ValueSource::CommandLine);
     used
+}
+
+/// Both levels read the same environment. Keep explicit options ahead of it, even when
+/// the value typed at the root equals the default used by the merge below.
+fn apply_command_line_precedence(args: &mut options::Args, matches: &clap::ArgMatches) {
+    use clap::parser::ValueSource::{CommandLine, EnvVariable};
+
+    let Some((_, sub)) = matches.subcommand() else {
+        return;
+    };
+    let Some(scan) = args.command.as_mut().and_then(options::Command::scan_mut) else {
+        return;
+    };
+    let root = &mut args.traversal.scan;
+    // Stacks and flamegraph have no format option.
+    if matches.value_source("format") == Some(EnvVariable)
+        && sub.try_contains_id("format").is_ok()
+        && sub.value_source("format") == Some(CommandLine)
+    {
+        args.traversal.format = None;
+    }
+    if matches.value_source("threads") == Some(CommandLine) {
+        scan.threads = root.threads;
+    } else if sub.value_source("threads") == Some(CommandLine) {
+        root.threads = scan.threads;
+    }
+    if matches.value_source("ignore_dirs") == Some(CommandLine) {
+        scan.ignore_dirs.clone_from(&root.ignore_dirs);
+    } else if sub.value_source("ignore_dirs") == Some(CommandLine) {
+        root.ignore_dirs.clone_from(&scan.ignore_dirs);
+    }
+    // Explicit files on both sides are cumulative. Read an environment file only once.
+    if sub.value_source("ignore_from") == Some(EnvVariable) {
+        scan.ignore_from.clear();
+    } else if matches.value_source("ignore_from") == Some(EnvVariable) {
+        root.ignore_from.clear();
+    }
 }
 
 #[cfg(feature = "tui-crossplatform")]

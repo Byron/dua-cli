@@ -416,6 +416,21 @@ pub enum Command {
     },
 }
 
+impl Command {
+    /// The scan options of this command, if it can traverse the filesystem.
+    pub fn scan_mut(&mut self) -> Option<&mut ScanArgs> {
+        match self {
+            #[cfg(feature = "tui-crossplatform")]
+            Self::Clean { traversal, .. } | Self::Interactive { traversal, .. } => {
+                Some(&mut traversal.scan)
+            }
+            Self::Aggregate { traversal, .. } => Some(&mut traversal.scan),
+            Self::Stacks { args } | Self::Flamegraph { args, .. } => Some(&mut args.traversal),
+            Self::Diff { .. } | Self::Completions { .. } | Self::Config { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug, clap::Subcommand)]
 pub enum ConfigCommand {
     /// Open the configuration file in `$EDITOR`.
