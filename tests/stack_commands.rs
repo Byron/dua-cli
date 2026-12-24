@@ -1,6 +1,25 @@
 use std::{fs, process::Command};
 
 #[test]
+fn flamegraph_keeps_numeric_name_suffixes_out_of_sample_counts() {
+    let fixture = tempfile::tempdir().unwrap();
+    let input = fixture.path().join("input");
+    fs::create_dir(&input).unwrap();
+    fs::write(input.join("Backup 2025"), b"ab").unwrap();
+    fs::write(input.join("Backup 2026"), b"abcdef").unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_dua"))
+        .current_dir(fixture.path())
+        .args(["flamegraph", "-A", "-o", "usage.svg", "input"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let svg = fs::read_to_string(fixture.path().join("usage.svg")).unwrap();
+    assert!(svg.contains("Backup 2025&quot; (2 bytes,"));
+    assert!(svg.contains("Backup 2026&quot; (6 bytes,"));
+}
+
+#[test]
 fn stacks_and_flamegraph_commands_use_the_folded_output() {
     let fixture = tempfile::tempdir().unwrap();
     let input = fixture.path().join("input");

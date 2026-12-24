@@ -246,6 +246,7 @@ fn frame_name(name: &OsStr) -> String {
 }
 
 fn push_frame(encoded: &mut String, name: &OsStr) {
+    let start = encoded.len();
     for chunk in name.as_encoded_bytes().utf8_chunks() {
         for character in chunk.valid().chars() {
             match character {
@@ -257,6 +258,26 @@ fn push_frame(encoded: &mut String, name: &OsStr) {
         }
         encoded.extend(chunk.invalid().escape_bytes());
     }
+
+    // Inferno reads a trailing number in "Backup 2025" as a second sample count.
+    // Quote the frame, including already quoted names to keep them distinct.
+    let frame = &encoded[start..];
+    if (frame.starts_with('"') && frame.ends_with('"')) || ends_with_sample_count(frame) {
+        encoded.insert(start, '"');
+        encoded.push('"');
+    }
+}
+
+fn ends_with_sample_count(frame: &str) -> bool {
+    let Some((_, number)) = frame.trim_end().rsplit_once(' ') else {
+        return false;
+    };
+    let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
+    !whole.is_empty()
+        && whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|b| b.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -572,5 +593,8 @@ mod tests {
         assert_eq!(encode("a_b"), "a_b");
         assert_eq!(encode(r"a\x3bb"), r"a\\x3bb");
         assert_eq!(encode("a\nb"), r"a\nb");
+        assert_eq!(encode("Backup 2.5"), r#""Backup 2.5""#);
+        assert_eq!(encode(r#""Backup 2.5""#), r#"""Backup 2.5"""#);
+        assert_eq!(encode("Backup 2.zip"), "Backup 2.zip");
     }
 }
