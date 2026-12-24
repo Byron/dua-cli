@@ -3107,12 +3107,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn root_device_error_is_reported() {
-        use std::os::unix::fs::symlink;
-
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("dangling");
+        let root = dir.path().join("missing");
         let valid = dir.path().join("valid");
-        symlink(dir.path().join("missing"), &root).unwrap();
         std::fs::write(&valid, b"content").unwrap();
         let mut traversal = Traversal::new();
         let mut background = BackgroundTraversal::start(
@@ -3164,7 +3161,7 @@ mod tests {
         );
         assert_eq!(
             traversal.tree.name(roots[0]).unwrap(),
-            Path::new("dangling"),
+            Path::new("missing"),
             "the failed root retains its display name"
         );
         assert!(

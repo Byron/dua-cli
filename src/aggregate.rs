@@ -1499,12 +1499,55 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn root_device_error_is_reported() {
+    fn symlink_roots_are_measured_when_staying_on_filesystem() {
         use std::os::unix::fs::symlink;
 
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("dangling");
-        symlink(dir.path().join("missing"), &root).unwrap();
+        let dangling = dir.path().join("dangling");
+        symlink("missing", &dangling).unwrap();
+        // `/dev` is typically its own filesystem.
+        let cross_device = dir.path().join("cross-device");
+        symlink("/dev/null", &cross_device).unwrap();
+
+        for cross_filesystems in [true, false] {
+            let mut out = Vec::new();
+            let (result, _) = aggregate(
+                (&mut out, false),
+                None::<Vec<u8>>,
+                WalkOptions {
+                    threads: 1,
+                    count_hard_links: true,
+                    apparent_size: true,
+                    cross_filesystems,
+                    ignore_dirs: std::collections::BTreeSet::default(),
+                    ignore_patterns: None,
+                    metadata_options: crate::TraversalOptions::default(),
+                    base_dir: None,
+                },
+                false,
+                false,
+                ByteFormat::Bytes,
+                vec![dangling.clone(), cross_device.clone()],
+            )
+            .unwrap();
+
+            assert_eq!(
+                result.num_errors, 0,
+                "symlinks are readable even if their target is not (cross_filesystems = {cross_filesystems})"
+            );
+            assert_eq!(
+                byte_counts(&out),
+                ["missing".len() as u128, "/dev/null".len() as u128],
+                "symlinks count with their own size (cross_filesystems = {cross_filesystems})"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn root_device_error_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("missing");
 
         let (result, _) = aggregate(
             (Vec::new(), false),
