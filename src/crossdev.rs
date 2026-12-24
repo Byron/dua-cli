@@ -1,10 +1,14 @@
 use std::{io, path::Path};
 
+/// Return the device of the filesystem entry at `path`.
+///
+/// Symlinks aren't followed as the walker doesn't follow them either, so it is their own device that
+/// entries are compared to.
 #[cfg(unix)]
 pub fn init(path: &Path) -> io::Result<u64> {
     use std::os::unix::fs::MetadataExt;
 
-    path.metadata().map(|m| m.dev())
+    path.symlink_metadata().map(|m| m.dev())
 }
 
 #[cfg(unix)]
