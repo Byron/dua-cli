@@ -5,7 +5,7 @@ use crate::interactive::widgets::tui_ext::{
 };
 use anyhow::{Context, Result, anyhow};
 use bstr::{BString, ByteSlice};
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use dua::{
     KeysConfig,
     traverse::{Tree, TreeIndex},
@@ -68,7 +68,9 @@ impl GlobPane {
             self.move_cursor_left();
         } else if keys.search_right.matches(key) {
             self.move_cursor_right();
-        } else if let KeyCode::Char(to_insert) = key.code {
+        } else if let KeyCode::Char(to_insert) = key.code
+            && !is_shortcut(key.modifiers)
+        {
             self.enter_char(to_insert);
         }
     }
@@ -203,6 +205,12 @@ fn draw_top_right_help(
     bound
 }
 
+/// Whether a character pressed with `modifiers` is a shortcut rather than text.
+/// Windows reports `AltGr`, which types characters like `@`, as Ctrl and Alt together.
+fn is_shortcut(modifiers: KeyModifiers) -> bool {
+    modifiers.contains(KeyModifiers::CONTROL) != modifiers.contains(KeyModifiers::ALT)
+}
+
 fn margin_left_right(r: Rect, margin: u16) -> Rect {
     Rect {
         x: r.x + margin,
@@ -289,6 +297,37 @@ mod tests {
 
         glob_pane.process_events(ctrl_f, &keys);
         assert_eq!(glob_pane.case, Case::Fold);
+    }
+
+    #[test]
+    fn unbound_shortcuts_are_not_typed_into_the_input() {
+        let keys = KeysConfig::default();
+        let mut glob_pane = GlobPane::default();
+
+        for (character, modifiers) in [
+            ('c', KeyModifiers::CONTROL),
+            ('h', KeyModifiers::CONTROL),
+            ('b', KeyModifiers::ALT),
+            ('B', KeyModifiers::ALT | KeyModifiers::SHIFT),
+        ] {
+            glob_pane.process_events(KeyEvent::new(KeyCode::Char(character), modifiers), &keys);
+            assert_eq!(
+                glob_pane.input, "",
+                "{modifiers:?} with '{character}' is not text"
+            );
+        }
+
+        for (character, modifiers) in [
+            ('a', KeyModifiers::NONE),
+            ('B', KeyModifiers::SHIFT),
+            ('@', KeyModifiers::CONTROL | KeyModifiers::ALT),
+        ] {
+            glob_pane.process_events(KeyEvent::new(KeyCode::Char(character), modifiers), &keys);
+        }
+        assert_eq!(
+            glob_pane.input, "aB@",
+            "plain, shifted, and AltGr characters are text"
+        );
     }
 
     #[test]
