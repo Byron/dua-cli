@@ -391,7 +391,7 @@ impl KeyBinding {
     /// Convert this binding into the terminal event it describes.
     #[must_use]
     pub fn to_event(&self) -> crossterm::event::KeyEvent {
-        use crossterm::event::{KeyEvent, KeyModifiers};
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
         let modifiers = self
             .modifiers
@@ -404,7 +404,15 @@ impl KeyBinding {
                         Modifier::Shift => KeyModifiers::SHIFT,
                     }
             });
-        KeyEvent::new(self.code.to_crossterm(), modifiers)
+        // Terminals report Shift+Tab as `BackTab` along with the shift modifier.
+        let (code, modifiers) = match self.code.to_crossterm() {
+            KeyCode::BackTab => (KeyCode::BackTab, modifiers | KeyModifiers::SHIFT),
+            KeyCode::Tab if modifiers.contains(KeyModifiers::SHIFT) => {
+                (KeyCode::BackTab, modifiers)
+            }
+            code => (code, modifiers),
+        };
+        KeyEvent::new(code, modifiers)
     }
 
     fn matches(&self, key: crossterm::event::KeyEvent) -> bool {
@@ -895,6 +903,39 @@ mod tests {
             KeyCode::Char('?'),
             KeyModifiers::SHIFT | KeyModifiers::CONTROL,
         )));
+    }
+
+    #[cfg(feature = "tui-crossplatform")]
+    #[test]
+    fn back_tab_and_shift_tab_match_the_event_sent_by_terminals() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let shift_tab = KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT);
+        for binding in ["back-tab", "backtab", "shift+tab", "shift+back-tab"] {
+            let config: Config = toml::from_str(&format!("[keys]\ncycle_panes = \"{binding}\""))
+                .expect("valid config");
+            let cycle_panes = config.keys.cycle_panes;
+            assert!(
+                cycle_panes.matches(shift_tab),
+                "'{binding}' should react to Shift+Tab"
+            );
+            assert!(
+                !cycle_panes.matches(KeyCode::Tab.into()),
+                "'{binding}' should not react to an unmodified Tab"
+            );
+            assert!(
+                !cycle_panes.matches(KeyEvent::new(
+                    KeyCode::BackTab,
+                    KeyModifiers::SHIFT | KeyModifiers::CONTROL,
+                )),
+                "'{binding}' should not react to Ctrl+Shift+Tab"
+            );
+        }
+
+        assert!(
+            !Config::default().keys.cycle_panes.matches(shift_tab),
+            "'tab' should not react to Shift+Tab"
+        );
     }
 
     #[test]
