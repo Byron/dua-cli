@@ -17,6 +17,7 @@ mod common;
 mod config;
 pub use config::{Config, KeyBinding, KeyBindings, KeysConfig};
 mod crossdev;
+pub use crossdev::init as device_of;
 mod diff;
 pub use diff::diff_snapshots;
 mod inodefilter;

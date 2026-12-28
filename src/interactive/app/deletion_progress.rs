@@ -98,6 +98,22 @@ impl FilesystemDeletion {
     }
 }
 
+/// The device that deleting `path` must stay on. An input can be a mount point that was scanned,
+/// so use its own device. The scan did not enter other mount points, so use the device of the
+/// parent to keep deletion out as well. If the lookup fails, `0` matches no directory.
+fn device_to_stay_on(path: &Path, is_input: bool) -> u64 {
+    let path = if is_input {
+        path
+    } else {
+        match path.parent() {
+            Some(parent) if parent.as_os_str().is_empty() => Path::new("."),
+            Some(parent) => parent,
+            None => path,
+        }
+    };
+    dua::device_of(path).unwrap_or_default()
+}
+
 impl AppState {
     pub(super) fn is_deletion_target(&self, index: TreeIndex, tree: &TreeView<'_>) -> bool {
         let root = tree.traversal.root_index;
@@ -190,7 +206,15 @@ impl AppState {
         let task = DeletionTask::start(
             roots
                 .iter()
-                .map(|target| target.access_path(cwd.as_deref()).to_owned())
+                .map(|target| {
+                    let path = target.access_path(cwd.as_deref()).to_owned();
+                    let is_input = self.root_paths.contains(&target.path)
+                        && target.index.and_then(|index| tree.fs_parent_of(index))
+                            == Some(tree.traversal.root_index);
+                    let device = (!self.walk_options.cross_filesystems)
+                        .then(|| device_to_stay_on(&path, is_input));
+                    (path, device)
+                })
                 .collect(),
             self.walk_options.threads,
             mode,
