@@ -46,7 +46,12 @@ impl DeletionTask {
         }
     }
 
-    pub fn start(paths: Vec<PathBuf>, threads: usize, mode: MarkMode) -> io::Result<Self> {
+    /// Remove `paths`, each with the device to stay on, or `None` to cross filesystems.
+    pub fn start(
+        paths: Vec<(PathBuf, Option<u64>)>,
+        threads: usize,
+        mode: MarkMode,
+    ) -> io::Result<Self> {
         let started = Instant::now();
         let (send, events) = bounded(1024);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -85,20 +90,20 @@ struct RemovalStats {
 }
 
 fn delete_paths(
-    paths: Vec<PathBuf>,
+    paths: Vec<(PathBuf, Option<u64>)>,
     threads: usize,
     mode: MarkMode,
     events: &Sender<DeletionEvent>,
     cancel: &AtomicBool,
 ) {
     let mut total = RemovalStats::default();
-    for (target, path) in paths.into_iter().enumerate() {
+    for (target, (path, device)) in paths.into_iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
         let stats = match mode {
             MarkMode::Delete => {
-                delete_directory_recursively(&path, threads, target, events, cancel)
+                delete_directory_recursively(&path, device, threads, target, events, cancel)
             }
             #[cfg(feature = "trash-move")]
             MarkMode::Trash => {
@@ -134,8 +139,10 @@ fn delete_paths(
 
 /// Walk without metadata or following symlinks, unlink files in parallel, then remove
 /// directories deepest-first. The walker finishes before the unlink worker pool starts.
+/// With a `device`, directories on other filesystems are not entered, so removing them fails.
 fn delete_directory_recursively(
     path: &Path,
+    device: Option<u64>,
     threads: usize,
     target: usize,
     events: &Sender<DeletionEvent>,
@@ -149,7 +156,11 @@ fn delete_directory_recursively(
         threads,
         dua_core::Order::Completion,
         dua_core::Options::default().skip_metadata(),
-        |_| true,
+        move |entry| {
+            device.is_none_or(|device| {
+                dua::device_of(&entry.path()).is_ok_and(|found| found == device)
+            })
+        },
     );
     while let Some(entry) = walk.next_cancellable(cancel) {
         match entry {
@@ -289,7 +300,8 @@ mod tests {
         let file = dir.path().join("a.txt");
         fs::write(&file, b"hello").unwrap();
 
-        let mut task = DeletionTask::start(vec![file.clone()], 1, MarkMode::Delete).unwrap();
+        let mut task =
+            DeletionTask::start(vec![(file.clone(), None)], 1, MarkMode::Delete).unwrap();
         let events = finish(&mut task);
 
         assert_finished(&events, 1, 0, false);
@@ -306,7 +318,8 @@ mod tests {
         fs::write(root.join("top.txt"), b"12345").unwrap();
         fs::write(nested.join("deep.txt"), b"abc").unwrap();
 
-        let mut task = DeletionTask::start(vec![root.clone()], 2, MarkMode::Delete).unwrap();
+        let mut task =
+            DeletionTask::start(vec![(root.clone(), None)], 2, MarkMode::Delete).unwrap();
         let events = finish(&mut task);
 
         assert_finished(&events, 4, 0, false);
@@ -318,6 +331,29 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(&removed[2..], [&nested, &root]);
+        assert!(!root.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_the_contents_of_directories_on_other_filesystems() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        fs::create_dir(&root).unwrap();
+        let file = root.join("keep.txt");
+        fs::write(&file, b"keep").unwrap();
+        let device = dua::device_of(&root).unwrap();
+
+        // Mounting needs privileges, so claim that the scan was on another device.
+        let mut task =
+            DeletionTask::start(vec![(root.clone(), Some(device + 1))], 2, MarkMode::Delete)
+                .unwrap();
+        assert_finished(&finish(&mut task), 0, 1, false);
+        assert!(file.exists());
+
+        let mut task =
+            DeletionTask::start(vec![(root.clone(), Some(device))], 2, MarkMode::Delete).unwrap();
+        assert_finished(&finish(&mut task), 2, 0, false);
         assert!(!root.exists());
     }
 
@@ -343,7 +379,7 @@ mod tests {
             }
 
             let mut task = DeletionTask::start(
-                vec![if delete_parent { root } else { link.clone() }],
+                vec![(if delete_parent { root } else { link.clone() }, None)],
                 2,
                 MarkMode::Delete,
             )
@@ -368,7 +404,8 @@ mod tests {
             MarkMode::Trash,
         ] {
             let mut task =
-                DeletionTask::start(vec![dir.path().join("does-not-exist")], 1, mode).unwrap();
+                DeletionTask::start(vec![(dir.path().join("does-not-exist"), None)], 1, mode)
+                    .unwrap();
 
             assert_finished(&finish(&mut task), 0, 1, false);
         }
@@ -401,6 +438,7 @@ mod tests {
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
         let handle = thread::spawn(move || {
+            let paths = paths.into_iter().map(|path| (path, None)).collect();
             delete_paths(paths, 1, MarkMode::Delete, &send, &worker_cancel);
         });
         DeletionTask {
