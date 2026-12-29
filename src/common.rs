@@ -240,7 +240,11 @@ impl IgnorePatterns {
     /// reported as being empty rather than not reported at all.
     #[must_use]
     pub fn excludes_input_path(&self, path: &Path, cwd: &Path) -> bool {
-        pattern_relative_path(path, cwd, path)
+        // The matcher sees bytes, so even a trailing separator can prevent a match.
+        // Normalize like the walk and strip redundant separators before matching.
+        let normalized =
+            gix::path::normalize_and_clean(path.into(), cwd).unwrap_or_else(|| path.into());
+        pattern_relative_path(&normalized, cwd, &normalized)
             .is_some_and(|relative_path| self.is_excluded(relative_path, path.is_dir()))
     }
 }
@@ -1013,6 +1017,28 @@ mod tests {
 
         assert!(!names.iter().any(|name| name == "ignored.txt"));
         assert!(names.iter().any(|name| name == "kept.txt"));
+    }
+
+    #[test]
+    fn ignore_patterns_match_equivalent_input_spellings() {
+        let cwd = std::env::current_dir().unwrap();
+        let patterns = patterns_from("/src/\n/src/common.rs\n");
+
+        for input in [
+            "src/",
+            "src/.",
+            "src//common.rs",
+            "src/./common.rs",
+            "src/../src/common.rs",
+        ] {
+            assert!(
+                patterns.excludes_input_path(Path::new(input), &cwd),
+                "{input}"
+            );
+            assert!(patterns.excludes_input_path(&cwd.join(input), &cwd));
+        }
+        assert!(!patterns.excludes_input_path(Path::new("src/aggregate.rs"), &cwd));
+        assert!(!patterns.excludes_input_path(Path::new("src/.."), &cwd));
     }
 
     #[test]
