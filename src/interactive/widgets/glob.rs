@@ -4,7 +4,7 @@ use crate::interactive::widgets::tui_ext::{
     util::{block_width, rect},
 };
 use anyhow::{Context, Result, anyhow};
-use bstr::{BString, ByteSlice};
+use bstr::{BStr, BString, ByteSlice};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use dua::{
     KeysConfig,
@@ -227,7 +227,10 @@ fn glob_search_entry(
             path.push(b'/');
         }
         path.extend_from_slice(
-            gix::path::to_unix_separators_on_windows(gix::path::into_bstr(name)).as_ref(),
+            gix::path::to_unix_separators_on_windows(BStr::new(
+                name.as_os_str().as_encoded_bytes(),
+            ))
+            .as_ref(),
         );
         if glob.matches_repo_relative_path(
             path.as_ref(),
