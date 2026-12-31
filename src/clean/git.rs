@@ -40,7 +40,7 @@ impl Filter {
         let index = repo.index_or_load_from_head_or_empty()?;
         let ignore_case = repo.filesystem_options()?.ignore_case;
         let relative_bytes =
-            gix::path::to_unix_separators_on_windows(gix::path::into_bstr(relative));
+            gix::path::to_unix_separators_on_windows(gix::path::into_bstr(relative)?);
         if has_tracked_paths(&index, &relative_bytes, ignore_case) {
             return Ok(false);
         }
@@ -330,6 +330,21 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn does_not_follow_a_symlinked_gitignore() -> Result<()> {
+        let dir = repository()?;
+        let root = dir.path();
+        fs::create_dir(root.join("target"))?;
+        fs::write(root.join("rules"), b"target/\n")?;
+        std::os::unix::fs::symlink("rules", root.join(".gitignore"))?;
+        assert!(!Filter::default().is_candidate(&root.join("target"))?);
+
+        fs::rename(root.join("rules"), root.join(".gitignore"))?;
+        assert!(Filter::default().is_candidate(&root.join("target"))?);
+        Ok(())
+    }
+
     #[test]
     fn git_failures_do_not_fall_back_to_name_heuristics() -> Result<()> {
         let dir = repository()?;
@@ -347,7 +362,8 @@ mod tests {
         {
             fs::remove_file(root.join(".git/index"))?;
             fs::remove_file(root.join(".gitignore"))?;
-            std::os::unix::fs::symlink(".gitignore", root.join(".gitignore"))?;
+            // A socket can't be opened as a file, not even by root.
+            let _socket = std::os::unix::net::UnixListener::bind(root.join(".gitignore"))?;
             assert!(
                 Filter::default()
                     .is_candidate(&root.join("target"))

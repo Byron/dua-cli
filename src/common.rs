@@ -188,7 +188,7 @@ impl IgnorePatterns {
                 file.clone(),
                 None,
                 gix::ignore::search::Ignore::default(),
-            );
+            )?;
         }
         let pattern_count = search
             .patterns
